@@ -399,6 +399,10 @@ func (e *Engine) settleTaskMarked(ctx context.Context, t *Task, budget bool) {
 	if e.m == nil {
 		return
 	}
+	// Closeout before the terminal write: the summary is part of the record of how
+	// this task ended, and it must be emitted even when the guard below rejects the
+	// status overwrite (the task was already terminal).
+	e.emitCloseout(t)
 	won, err := e.m.SetTaskStatusGuarded(t.ID, status, endReason)
 	switch {
 	case err != nil:

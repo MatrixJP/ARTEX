@@ -311,12 +311,17 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 	}
 	t.LLMRotate = rotate
 	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
+	// A task created against an explicit target (a domain or IP rule) is scoped
+	// even when no company is linked: the operator named what may be tested, so
+	// the target gate must apply to it. Without this a bare "test example.com"
+	// task ran with the gate off and could touch anything.
+	targetScoped := hasScope || taskInterceptRulesNameTarget(opts.InterceptRules)
 	targetGateOptOut := false
 	if opts.TargetGate != nil {
 		t.TargetGate = *opts.TargetGate
 		targetGateOptOut = !*opts.TargetGate
 	} else {
-		t.TargetGate = hasScope
+		t.TargetGate = targetScoped
 	}
 	if err := tx.QueryRow(`
 INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, task_mode, coverage_profile, coverage_risk_classes, turbo)
@@ -343,6 +348,15 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, descripti
 	}
 	if err := insertTaskInterceptRules(tx, t.ID, opts.InterceptRules); err != nil {
 		return nil, err
+	}
+	// A target-only task (an explicit domain/IP rule, no company link) gets its
+	// target frozen as approved task scope in the same transaction: the gate is
+	// on for it, and the sandbox egress allowlist must contain the target too,
+	// otherwise the task is gated but cannot reach what it was asked to test.
+	if !hasScope && targetScoped {
+		if err := insertTargetScopeEgress(tx, t.ID, opts.InterceptRules); err != nil {
+			return nil, err
+		}
 	}
 	if len(opts.LLMProfileIDs) == 0 {
 		t.LLMFailoverState = "default"

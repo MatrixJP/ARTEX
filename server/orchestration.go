@@ -499,10 +499,11 @@ func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
 // caller task fails closed.
 func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 	return wrTool("update_finding_report",
-		"Write/update the [detailed report] of a registered vulnerability (full Markdown text, replaces the old content wholesale). Pass as finding_id the id report_finding returned (the number in \"finding recorded: <id>\"). A report should cover: vulnerability overview, impact and harm, reproduction steps, evidence/PoC, and fix recommendations.",
+		"Write/update the [detailed report] of a registered vulnerability (full Markdown text, replaces the old content wholesale). Pass as finding_id the id report_finding returned (the number in \"finding recorded: <id>\"). A report should cover: vulnerability overview, impact and harm, reproduction steps, evidence/PoC, and fix recommendations. Also pass `remediation` — the concrete fix an operator can apply (patch/upgrade, config change, or code change) — so the deliverable report carries it per finding.",
 		objSchema(map[string]any{
 			"finding_id":       map[string]any{"type": "integer", "description": "target vulnerability id (the id returned by report_finding)"},
 			"report":           strParam("full report text, Markdown format"),
+			"remediation":      strParam("how to fix this finding (Markdown): the patch/upgrade, config change, or code change, plus how to verify the fix"),
 			"evidence_version": map[string]any{"type": "integer", "description": "evidence version returned by get_finding_traffic; prevents the report from overwriting newer evidence changes"},
 			"poe_level":        map[string]any{"type": "integer", "description": "proof-of-exploitation level 0-4: 1 error/timing/response variation, 2 structural manipulation, 3 actual data extracted, 4 critical impact. L3 is the minimum for verified. Omit or 0 when not proven."},
 			"evidence_quotes":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "exact lines copied from a bound proof/verification response body (get_finding_traffic). Never from memory; the server checks each one verbatim after whitespace normalization."},
@@ -512,6 +513,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 				EvidenceVersion *int64          `json:"evidence_version"`
 				FindingID       json.RawMessage `json:"finding_id"`
 				Report          string          `json:"report"`
+				Remediation     string          `json:"remediation"`
 				PoELevel        *int            `json:"poe_level"`
 				EvidenceQuotes  []string        `json:"evidence_quotes"`
 			}
@@ -555,6 +557,13 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			}
 			if n == 0 {
 				return notFound, nil
+			}
+			// Fix advice is stored beside the report so the deliverable can render
+			// it per finding. Empty leaves the existing value untouched.
+			if strings.TrimSpace(a.Remediation) != "" {
+				if _, rerr := s.m.pg.SetFindingRemediation(findingID, a.Remediation); rerr != nil {
+					return actool.Errorf("report saved, but remediation not recorded: " + rerr.Error()), nil
+				}
 			}
 			// The report is saved above; verification only decides the status. A
 			// downgrade is recorded and reported, never used to drop the report.

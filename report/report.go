@@ -48,6 +48,15 @@ type findingView struct {
 	Q         Quality // proof-strength fields grafted from the standalone row
 }
 
+// remediation renders the per-finding fix advice. Empty when the reporter never
+// wrote one: the report says nothing rather than inventing a fix.
+func remediationBlock(r string) string {
+	if strings.TrimSpace(r) == "" {
+		return ""
+	}
+	return "**Remediation:**\n\n" + strings.TrimRight(r, "\n") + "\n\n"
+}
+
 func parseFinding(n *db.Node) findingView {
 	var p struct {
 		VulnClass string `json:"vulnclass"`
@@ -141,6 +150,7 @@ func Markdown(in Input) string {
 			// report written against older evidence is stale on both surfaces or on neither.
 			b.WriteString(staleReportNotice(f.Q.ReportStale()))
 			b.WriteString(detailedReport(f.Q.Report, "**Detailed report:**"))
+			b.WriteString(remediationBlock(f.Q.Remediation))
 		}
 	}
 
