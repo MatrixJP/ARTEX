@@ -132,6 +132,8 @@ services:
       context: .
       dockerfile: Dockerfile.runner
     image: artex-runner:local
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
     # (sandbox/docker.go), so it keeps CHOWN only, as the Helm runner does,
