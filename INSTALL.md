@@ -93,6 +93,17 @@ WSL2 native filesystem. See the README section
 [Docker Desktop on Windows and macOS](README.md#docker-desktop-on-windows-and-macos) for the
 migration of an existing `keys` and `data` directory.
 
+`./install.sh` / `./update.sh` layer `docker-compose.desktop.yml` automatically on macOS and Docker
+Desktop (and `docker-compose.orbstack.yml` on OrbStack). Manual `docker compose` commands still need
+the `-f` pair.
+
+**Worker `/workspace` on macOS:** the runner still bind-mounts `./data/tasks` by default. Worker
+processes run as uid `10001`; on virtiofs/Colima/Desktop, `chown 10001` is often not permitted, so
+Bash cannot create `i4`/`i5`/`main` under `/workspace` and intents stall. Prefer OrbStack's overlay
+(`-f docker-compose.orbstack.yml` after the desktop file) so task dirs live on a named volume inside
+the VM, or make the host task directory world-writable as a last resort. Runner logs warn when it
+falls back to `chmod 0777`.
+
 ### Access from another machine
 
 The console binds `127.0.0.1` by default. To reach it from Windows when ARTEX runs in WSL, from a
@@ -115,6 +126,23 @@ docker compose up -d artex
 
 Only expose it behind a firewall or a reverse proxy. The setup token protects the first-run claim,
 not the console afterwards.
+
+### SSH tunnels for containers (`host.docker.internal`)
+
+A tunnel that only listens on `127.0.0.1` is unreachable from containers. If the panel, runner, or
+workers must reach a host-side forward (LLM, ADB, private API) via `host.docker.internal`, bind the
+forward on all interfaces (and firewall it):
+
+```bash
+# Local listen on all interfaces so containers can reach host.docker.internal:PORT
+ssh -g -L 0.0.0.0:18001:127.0.0.1:18001 user@remote
+# or, with GatewayPorts enabled on the client/server:
+ssh -L 0.0.0.0:18001:127.0.0.1:18001 user@remote
+```
+
+Then point `.env` endpoints at `host.docker.internal:18001` (for example
+`ARTEX_LLM_PRIVATE_ENDPOINTS`). The compose files map `host.docker.internal` to the host gateway for
+both `artex` and `artex-runner`.
 
 ## Other installation paths
 

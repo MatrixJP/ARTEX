@@ -321,18 +321,21 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 	return info, errors.Join(errs...)
 }
 
-// emptyEgressScopeWarning describes the chat-spawn scope trap (#830): the task
-// carries task_scope rows, but none of them widen the sandbox egress
-// allowlist (agent-stamped rows are coverage-only until an operator approves
-// them), so the per-task proxy starts empty and denies every connection. ""
-// when there is nothing to warn about.
+// emptyEgressScopeWarning describes the deny-by-default egress trap: the
+// sandbox allowlist is empty, so every connection is denied. Covers both the
+// chat-spawn case (#830: task_scope rows exist but none are operator-approved)
+// and a task created with no scope at all (operator must add hosts under
+// Overview → Test scope). "" when egress is already open.
 func emptyEgressScopeWarning(pg *db.DB, tid int64, info agent.SandboxRunInfo) string {
 	if pg == nil || tid <= 0 || len(info.ScopeDomains) > 0 || len(info.ScopeCIDRs) > 0 {
 		return ""
 	}
 	var n int
-	if err := pg.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1`, tid).Scan(&n); err != nil || n == 0 {
+	if err := pg.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1`, tid).Scan(&n); err != nil {
 		return ""
 	}
-	return fmt.Sprintf("sandbox egress empty: this task has %d scope row(s), but none currently grant egress, so every connection from the sandbox will be denied. Agent-added scope is coverage-only until an operator approves it; once the scope is approved, the egress proxy is recreated with the new allowlist without restarting the task.", n)
+	if n == 0 {
+		return "sandbox egress empty: this task has no scope rows, so every connection from the sandbox will be denied. Add hosts under Overview → Test scope (operator-approved), then the egress proxy is recreated with the new allowlist without restarting the task."
+	}
+	return fmt.Sprintf("sandbox egress empty: this task has %d scope row(s), but none currently grant egress, so every connection from the sandbox will be denied. Agent-added scope is coverage-only until an operator approves it (task header banner, or Overview → Test scope); once the scope is approved, the egress proxy is recreated with the new allowlist without restarting the task.", n)
 }

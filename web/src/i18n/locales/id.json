@@ -2987,5 +2987,7 @@
   "Asset {id}": "Aset {id}",
   "Score {score}": "Skor {score}",
   "Hint written": "Petunjuk ditulis",
-  "In shadow mode nothing acts on these.": "Dalam mode bayangan, tidak ada tindakan yang diambil terhadap ini."
+  "In shadow mode nothing acts on these.": "Dalam mode bayangan, tidak ada tindakan yang diambil terhadap ini.",
+  "Sandbox egress closed": "Egress sandbox ditutup",
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Task ini belum punya egress yang disetujui operator, jadi setiap koneksi sandbox ditolak. Tambahkan host di Overview → Test scope (disetujui operator)."
 }

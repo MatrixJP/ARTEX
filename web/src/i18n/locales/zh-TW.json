@@ -2987,5 +2987,7 @@
   "Asset {id}": "資產 {id}",
   "Score {score}": "得分 {score}",
   "Hint written": "已寫入提示",
-  "In shadow mode nothing acts on these.": "影子模式下，不會依據這些訊號採取任何行動。"
+  "In shadow mode nothing acts on these.": "影子模式下，不會依據這些訊號採取任何行動。",
+  "Sandbox egress closed": "沙箱出網已關閉",
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "此任務尚無操作員批准的出網範圍，沙箱內所有連線都會被拒絕。請在「概覽 → 測試範圍」中新增主機（操作員批准）。"
 }

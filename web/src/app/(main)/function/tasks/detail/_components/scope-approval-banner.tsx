@@ -9,14 +9,16 @@ import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
-import { pendingScopeApprovals, type ScopeApproval } from "@/lib/scope-approval";
+import { hasApprovedEgress, pendingScopeApprovals, type ScopeApproval } from "@/lib/scope-approval";
 import type { TaskEgressGrant, TaskScopeRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SCOPE_BANNER_INLINE_LIMIT = 6;
 
 // Agent-added scope rows only cover the task until an operator promotes them;
-// without this banner the worker just 403s.
+// without this banner the worker just 403s. A task with no approved egress at
+// all (empty scope, or only coverage-only rows) also needs a visible callout —
+// Overview → Test scope is the add/approve entry, which was easy to miss.
 export function ScopeApprovalBanner({ taskId }: { taskId: string }) {
   const [rows, setRows] = useState<TaskScopeRow[] | null>(null);
   const [egress, setEgress] = useState<TaskEgressGrant[]>([]);
@@ -57,7 +59,9 @@ export function ScopeApprovalBanner({ taskId }: { taskId: string }) {
   }, [taskId]);
 
   const pending = rows ? pendingScopeApprovals(rows, taskId, egress) : [];
-  if (!rows || pending.length === 0) return null;
+  const egressOpen = rows ? hasApprovedEgress(rows, taskId, egress) : true;
+  if (!rows) return null;
+  if (pending.length === 0 && egressOpen) return null;
   // A long list (an agent can add hundreds of hosts) stays folded: the banner sits in
   // the sticky page header, and every row it takes comes out of the tab below it.
   const collapsible = pending.length > SCOPE_BANNER_INLINE_LIMIT;
@@ -109,6 +113,23 @@ export function ScopeApprovalBanner({ taskId }: { taskId: string }) {
       setBusy(false);
     }
   };
+
+  if (pending.length === 0) {
+    return (
+      <div
+        role="alert"
+        className="fade-in slide-in-from-top-1 flex shrink-0 animate-in flex-wrap items-center gap-x-2 gap-y-1 border-amber-500/40 border-b bg-amber-500/10 px-4 py-1.5 text-amber-900 text-xs duration-200 dark:text-amber-200"
+      >
+        <ShieldAlertIcon className="size-3.5 shrink-0" />
+        <span className="font-semibold">{t("Sandbox egress closed")}</span>
+        <span>
+          {t(
+            "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).",
+          )}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div

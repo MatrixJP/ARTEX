@@ -30,6 +30,10 @@
 # not overwrite it. Inspect or refresh the volumes from the host with, e.g.:
 #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data
 #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./skills/. artex:/app/skills
+#
+# This overlay does NOT remount the runner's ./data/tasks workspace. On macOS,
+# worker uid 10001 often cannot write host-bound /workspace; layer
+# docker-compose.orbstack.yml as well (or chmod the host task dirs) — see INSTALL.md.
 services:
   artex:
     # Overrides the base artex bind mounts by container path: these three named

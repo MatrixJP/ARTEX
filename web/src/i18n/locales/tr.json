@@ -2987,5 +2987,7 @@
   "Asset {id}": "Varlık {id}",
   "Score {score}": "Skor {score}",
   "Hint written": "İpucu yazıldı",
-  "In shadow mode nothing acts on these.": "Gölge modunda bunlara göre hiçbir işlem yapılmaz."
+  "In shadow mode nothing acts on these.": "Gölge modunda bunlara göre hiçbir işlem yapılmaz.",
+  "Sandbox egress closed": "Sandbox çıkışı kapalı",
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Bu görevin henüz operatör onaylı çıkışı yok, bu yüzden her sandbox bağlantısı reddedilir. Overview → Test scope altında ana bilgisayar ekleyin (operatör onaylı)."
 }

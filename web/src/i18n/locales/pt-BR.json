@@ -2987,5 +2987,7 @@
   "Asset {id}": "Ativo {id}",
   "Score {score}": "Pontuação {score}",
   "Hint written": "Dica gravada",
-  "In shadow mode nothing acts on these.": "No modo sombra, nada age sobre estes sinais."
+  "In shadow mode nothing acts on these.": "No modo sombra, nada age sobre estes sinais.",
+  "Sandbox egress closed": "Egress do sandbox fechado",
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Esta tarefa ainda não tem egress aprovado pelo operador, então toda conexão do sandbox é negada. Adicione hosts em Overview → Test scope (aprovado pelo operador)."
 }

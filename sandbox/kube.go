@@ -503,16 +503,10 @@ func (b *KubernetesBackend) meta(name string, kt *kubeTask, component string, ex
 }
 
 // prepareDirs creates the per-task workspace and audit directories owned by the
-// worker uid, mirroring DockerBackend (best effort: the runner may lack CAP_CHOWN
-// when the volume is already owned by 10001).
+// worker uid, mirroring DockerBackend (see prepareWorkerDir).
 func (b *KubernetesBackend) prepareDirs(taskID string) {
-	for _, dir := range []string{filepath.Join(b.cfg.WorkspaceRoot, taskID), filepath.Join(b.cfg.AuditRoot, taskID)} {
-		if err := os.MkdirAll(dir, 0o775); err != nil {
-			log.Printf("[runner] mkdir %s: %v", dir, err)
-			continue
-		}
-		_ = os.Chown(dir, WorkerUID, WorkerGID)
-	}
+	prepareWorkerDir("workspace", filepath.Join(b.cfg.WorkspaceRoot, taskID))
+	prepareWorkerDir("audit", filepath.Join(b.cfg.AuditRoot, taskID))
 }
 
 func (b *KubernetesBackend) podSecurity() (map[string]any, map[string]any) {

@@ -193,6 +193,36 @@ persist_docker_sock(){
   ok "Docker API socket: $DOCKER_SOCK_RESOLVED"
 }
 
+# apply_compose_desktop_overlay layers docker-compose.desktop.yml on macOS and
+# Docker Desktop so /app/data|/keys|/skills use named volumes (isolation
+# self-test). On OrbStack it also layers docker-compose.orbstack.yml so the
+# runner's task dirs live on the same named volume (uid 10001 can write
+# /workspace). Skipped when COMPOSE_FILE is already set by the operator.
+apply_compose_desktop_overlay(){
+  local apply=0 os_name
+  [ -z "${COMPOSE_FILE:-}" ] || return 0
+  [ -f docker-compose.desktop.yml ] || return 0
+  [ "$DOCKER_HOST_OS" = Darwin ] && apply=1
+  if [ "$apply" = 0 ] && command -v docker >/dev/null 2>&1; then
+    os_name="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+    case "$os_name" in
+      *Docker\ Desktop*) apply=1 ;;
+    esac
+  fi
+  [ "$apply" = 1 ] || return 0
+  COMPOSE_CMD+=(-f docker-compose.yml -f docker-compose.desktop.yml)
+  ok "Docker Desktop/macOS: layering docker-compose.desktop.yml (named volumes for data/keys/skills)"
+  if [ -f docker-compose.orbstack.yml ] && command -v docker >/dev/null 2>&1; then
+    os_name="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+    case "$os_name" in
+      *OrbStack*)
+        COMPOSE_CMD+=(-f docker-compose.orbstack.yml)
+        ok "OrbStack: also layering docker-compose.orbstack.yml (named-volume task dirs for /workspace)"
+        ;;
+    esac
+  fi
+}
+
 # ensure_docker_engine refuses a container engine the sandbox cannot use, before
 # the images are rebuilt, and resolves the socket the runner will mount.
 ensure_docker_engine(){
@@ -236,6 +266,7 @@ update_docker(){
   normalize_env
   ensure_runner_token
   persist_docker_sock
+  apply_compose_desktop_overlay
   # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
   # need upgrading along (pulling it wastes bandwidth, and a major version bump
   # risks compatibility). The worker and proxy images are built locally because the

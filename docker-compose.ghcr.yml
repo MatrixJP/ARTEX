@@ -42,6 +42,8 @@ services:
 
   artex:
     image: ghcr.io/baarai/artex:${ARTEX_IMAGE_TAG:-0.7.1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -117,6 +119,8 @@ services:
 
   artex-runner:
     image: ghcr.io/baarai/artex-runner:${ARTEX_IMAGE_TAG:-0.7.1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
     # (sandbox/docker.go), so it keeps CHOWN only, as the Helm runner does,
