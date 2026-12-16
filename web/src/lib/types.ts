@@ -734,6 +734,19 @@ export interface ChatAttachment {
   abs?: string; // absolute path (returned for scope=staging uploads; write it into the description before creating the task)
 }
 
+// CloseoutSummary is the structured end-of-task finding tally emitted as
+// activity metadata. The prose summary is for humans; these numbers are what a
+// panel reads.
+export type CloseoutSummary = {
+  total: number;
+  verified: number;
+  unverified: number;
+  blocked: number;
+  by_severity?: Record<string, number>;
+  missing_remediation: number;
+  unbound_evidence: number;
+};
+
 export interface Activity {
   seq: number;
   intent_id?: string;
@@ -747,6 +760,7 @@ export interface Activity {
   detail?: string;
   metadata?: {
     llm_transition?: LLMTransition;
+    closeout?: CloseoutSummary;
   };
   source_task_id?: string;
   inherited?: boolean;

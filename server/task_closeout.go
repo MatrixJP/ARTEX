@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -112,6 +113,10 @@ FROM findings f WHERE task_id=$1`, taskID)
 // emitCloseout records the operator summary as a system activity on the task. It
 // never fails the settle: a closeout that cannot be read is logged, not fatal, and
 // the task still reaches its terminal state.
+//
+// The counts ride along as structured metadata, not only as prose: the transcript
+// renders the sentence, and a panel can read the numbers without re-parsing text
+// that is written for humans and may be reworded.
 func (e *Engine) emitCloseout(t *Task) {
 	if e.m == nil || e.m.pg == nil {
 		return
@@ -125,5 +130,16 @@ func (e *Engine) emitCloseout(t *Task) {
 		log.Printf("[closeout] task %s: findings unreadable, no summary emitted: %v", t.ID, err)
 		return
 	}
-	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: c.CloseoutSummary()})
+	meta, _ := json.Marshal(map[string]any{
+		"closeout": map[string]any{
+			"total":                c.Total,
+			"verified":             c.Verified,
+			"unverified":           c.Unverified,
+			"blocked":              c.Blocked,
+			"by_severity":          c.BySeverity,
+			"missing_remediation":  c.MissingRemediation,
+			"unbound_evidence":     c.Unbound,
+		},
+	})
+	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: c.CloseoutSummary(), Metadata: meta})
 }

@@ -268,7 +268,7 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 	var calls atomic.Int32
 	setRetestProvider(s, retestProvider{complete: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		if calls.Add(1) == 1 {
-			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "fixed-result", Name: "record_finding_retest_result", Input: json.RawMessage(`{"verdict":"fixed","summary":"fix is effective","evidence":"the original trigger condition no longer works; the normal control remains usable."}`)}}}, "tool_use", llm.Usage{}, nil
+			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "fixed-result", Name: "record_finding_retest_result", Input: json.RawMessage(`{"verdict":"fixed","summary":"fix is effective","evidence":"the original trigger condition no longer works; the normal control remains usable.","negative_control":"GET /orders/1 as user_a returned 200 with only user_a's own order"}`)}}}, "tool_use", llm.Usage{}, nil
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("conclusion saved")}}, "end_turn", llm.Usage{}, nil
 	}})
@@ -392,5 +392,54 @@ func TestRetestRecordsEquivalentNegativeControl(t *testing.T) {
 	}
 	if !strings.Contains(rows[0].Evidence, "### Equivalent negative control\nGET /orders/1 as user_a returned only own order") {
 		t.Fatalf("negative control missing from stored evidence: %q", rows[0].Evidence)
+	}
+}
+
+// A reproduced/fixed verdict is a claim about a difference between the exploit and
+// an equivalent benign request. Without the control it is indistinguishable from
+// "the target errored", so the tool refuses it instead of letting an uncontrolled
+// verdict upgrade the finding to verified or flip it to Fixed.
+func TestRetestVerdictsRequireNegativeControl(t *testing.T) {
+	for _, verdict := range []string{"reproduced", "fixed"} {
+		s, fid := newRetestServer(t)
+		var calls atomic.Int32
+		setRetestProvider(s, retestProvider{complete: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			switch calls.Add(1) {
+			case 1:
+				// No negative_control: refused, and nothing is recorded.
+				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{
+					Type:  llm.BlockToolUse,
+					ID:    "no-control",
+					Name:  "record_finding_retest_result",
+					Input: json.RawMessage(`{"verdict":"` + verdict + `","summary":"no control","evidence":"the payload behaved differently."}`),
+				}}}, "tool_use", llm.Usage{}, nil
+			case 2:
+				// The agent complies on the retry.
+				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{
+					Type:  llm.BlockToolUse,
+					ID:    "with-control",
+					Name:  "record_finding_retest_result",
+					Input: json.RawMessage(`{"verdict":"` + verdict + `","summary":"controlled","evidence":"observed the difference.","negative_control":"GET /orders/1 as user_a returned only own order"}`),
+				}}}, "tool_use", llm.Usage{}, nil
+			default:
+				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("saved")}}, "end_turn", llm.Usage{}, nil
+			}
+		}})
+		w := retestRequest(s.startFindingRetest, "POST", fid, `{}`)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("%s create: %d %s", verdict, w.Code, w.Body)
+		}
+		waitRetestIdle(t, s)
+		rows, err := s.m.pg.ListFindingRetests(fid)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s retests=%+v err=%v", verdict, rows, err)
+		}
+		if rows[0].Verdict != verdict {
+			t.Fatalf("%s verdict=%q, want %q", verdict, rows[0].Verdict, verdict)
+		}
+		// The refused first attempt must not have left a verdict behind.
+		if strings.Contains(rows[0].Evidence, "no control") {
+			t.Fatalf("%s: refused attempt was recorded: %q", verdict, rows[0].Evidence)
+		}
 	}
 }
