@@ -190,6 +190,24 @@ Install the buildx plugin:
 - Fedora: `sudo dnf install docker-buildx-plugin`
 - macOS with Colima: `brew install docker-buildx`
 
+### A task stays stuck with only paused intents
+
+Paused intents are not re-dispatched. Operator handoffs and operator pauses stay
+paused until you resume them (Sessions, or a chat reply). Any other paused intent
+is reopened automatically after 30 minutes so an abandoned pause does not pin the
+task. If you want to resume by hand: Sessions → resume, or reset the node state in
+PostgreSQL.
+
+### The runner exits with `missing image "artex-egress-proxy:local"`
+
+The per-task worker and egress-proxy images are build-only services. Build them once from the
+checkout (or pull them with `--profile build-only` on GHCR), then restart the runner:
+
+```bash
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d artex-runner
+```
+
 ### A local build stops with `agent isolation self-test failed`
 
 A binary started outside Docker (`./install.sh` option 2, `./start.sh`, `./artex`) runs agent

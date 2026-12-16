@@ -569,6 +569,14 @@ expect a runner warning and a `chmod 0777` fallback on the task directory.
 `host.docker.internal`. Use `ssh -g -L 0.0.0.0:PORT:...` (or enable `GatewayPorts`) so containers
 can reach host-side tunnels for private LLM/ADB endpoints.
 
+**Worker run budget:** each intent run is capped by the worker agent's `run_seconds` (default
+1200, editable under Agents). `ARTEX_WORKER_RUN_SECONDS` overrides that cap when set and `> 0`.
+A timed-out run settles `exhausted`, not `paused`.
+
+**Paused intents:** operator handoff / operator pause wait for a human. Other paused
+intents reopen automatically after 30 minutes so a task does not sit forever on an
+abandoned pause.
+
 For remote MCP you can choose `http` (Streamable HTTP) or `sse` (legacy SSE) in system settings.
 Legacy SSE servers usually establish the event stream with `GET /sse` and receive JSON-RPC over
 `/message?sessionId=...`; configure the URL as `/sse` and send `Authorization: Bearer <token>`.

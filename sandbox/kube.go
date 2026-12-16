@@ -403,6 +403,9 @@ func (b *KubernetesBackend) Ping(ctx context.Context) error {
 	return err
 }
 
+// Precheck is a no-op on Kubernetes: images are pulled by the kubelet.
+func (b *KubernetesBackend) Precheck(context.Context) error { return nil }
+
 // WorkerCount returns the number of tracked tasks.
 func (b *KubernetesBackend) WorkerCount() int {
 	b.mu.Lock()

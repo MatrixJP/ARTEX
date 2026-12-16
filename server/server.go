@@ -475,7 +475,13 @@ func (s *Server) agentMaxTurns(key string) int {
 
 // agentRunSeconds returns the configured wall-clock run budget (seconds) for an
 // agent key (0 = unlimited; 1200 fallback when no DB or no row, matching schema).
+// ARTEX_WORKER_RUN_SECONDS overrides the worker budget when set and > 0.
 func (s *Server) agentRunSeconds(key string) int {
+	if key == "worker" {
+		if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ARTEX_WORKER_RUN_SECONDS"))); err == nil && n > 0 {
+			return n
+		}
+	}
 	if s.m.pg == nil {
 		return 1200
 	}

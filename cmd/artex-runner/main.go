@@ -241,6 +241,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := backend.Precheck(ctx); err != nil {
+		log.Fatalf("[runner] %v", err)
+	}
 	if n, err := backend.Recover(ctx); err != nil {
 		log.Printf("[runner] startup container recovery warning: %v", err)
 	} else {

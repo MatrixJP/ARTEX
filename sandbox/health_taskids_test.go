@@ -15,6 +15,7 @@ type stubTaskIDBackend struct {
 
 func (s *stubTaskIDBackend) Ping(context.Context) error           { return nil }
 func (s *stubTaskIDBackend) Recover(context.Context) (int, error) { return len(s.ids), nil }
+func (s *stubTaskIDBackend) Precheck(context.Context) error       { return nil }
 func (s *stubTaskIDBackend) WorkerCount() int                     { return len(s.ids) }
 func (s *stubTaskIDBackend) TaskIDs() []string                    { return append([]string(nil), s.ids...) }
 func (s *stubTaskIDBackend) Exec(context.Context, string, ExecRequest) (ExecResponse, error) {

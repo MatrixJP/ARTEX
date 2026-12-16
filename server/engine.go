@@ -1308,8 +1308,10 @@ func staleHeartbeat(tick, lastRoundEnd time.Time) bool {
 
 // claimSweepLoop periodically returns this task's expired intent claims (no
 // heartbeat within db.IntentClaimTTL: the claiming worker crashed or its process
-// is gone) to the frontier, where the worker loops re-claim them. The startup
-// reset alone would miss a claim that was still live when this process started.
+// is gone) to the frontier, where the worker loops re-claim them. It also
+// reopens long-paused intents (not operator handoff/pause) so an abandoned
+// paused intent does not pin the task. The startup reset alone would miss a
+// claim that was still live when this process started.
 func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 	ticker := time.NewTicker(db.IntentClaimHeartbeatInterval)
 	defer ticker.Stop()
@@ -1328,6 +1330,13 @@ func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 			log.Printf("[engine] task %s expired-claim sweep failed: %v", t.ID, err)
 		} else if n > 0 {
 			log.Printf("[engine] task %s returned %d expired intent claims to open", t.ID, n)
+		}
+		p, perr := t.Store.ReopenPausedIntents(db.PausedAutoReopenAfter)
+		e.decInflight(t.ID)
+		if perr != nil {
+			log.Printf("[engine] task %s paused-reopen sweep failed: %v", t.ID, perr)
+		} else if p > 0 {
+			log.Printf("[engine] task %s reopened %d paused intent(s) after %s", t.ID, p, db.PausedAutoReopenAfter)
 		}
 	}
 }
@@ -1657,13 +1666,20 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			return true
 		}
 		why := settleAbortSummary(workCause, "paused")
-		log.Printf("[worker %s] task %s intent #%d paused (%s)", name, t.ID, intent.ID, why)
+		pauseTag := "auto"
+		switch {
+		case errors.Is(workCause, agent.AbortOperatorHandoff):
+			pauseTag = "operator_handoff"
+		case errors.Is(workCause, agent.AbortWorkPausedByUser):
+			pauseTag = "work_paused_by_user"
+		}
+		log.Printf("[worker %s] task %s intent #%d paused (%s) [%s]", name, t.ID, intent.ID, why, pauseTag)
 		e.emitActivity(t, db.Activity{
 			NodeID:  &intent.ID,
 			Worker:  name,
 			Kind:    "system",
 			IsError: false,
-			Summary: fmt.Sprintf("intent #%d paused: %s (resume from Sessions, or send a chat message)", intent.ID, why),
+			Summary: fmt.Sprintf("intent #%d paused: %s [%s] (resume from Sessions, or send a chat message)", intent.ID, why, pauseTag),
 			Detail:  why,
 		})
 		e.touch(t.ID)

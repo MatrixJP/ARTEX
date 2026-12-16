@@ -271,6 +271,38 @@ func (b *DockerBackend) Ping(ctx context.Context) error {
 	return nil
 }
 
+// imagePresent reports whether the image exists in the local daemon.
+func (b *DockerBackend) imagePresent(ctx context.Context, image string) (bool, error) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/images/"+url.PathEscape(image)+"/json", nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if resp.StatusCode >= 300 {
+		return false, fmt.Errorf("inspect image %s: HTTP %d", image, resp.StatusCode)
+	}
+	return true, nil
+}
+
+// Precheck refuses to start when a per-task image is missing, with the exact
+// build command instead of an opaque "No such image" on the first task.
+func (b *DockerBackend) Precheck(ctx context.Context) error {
+	for _, image := range []string{b.cfg.WorkerImage, b.cfg.ProxyImage} {
+		ok, err := b.imagePresent(ctx, image)
+		if err != nil {
+			return fmt.Errorf("inspect image %s: %w", image, err)
+		}
+		if ok {
+			continue
+		}
+		return fmt.Errorf("missing image %q: run: docker compose --profile build-only build artex-worker artex-egress-proxy", image)
+	}
+	return nil
+}
+
 // tmpfsOwner returns the tmpfs options that give the worker user ownership.
 // Podman rejects Docker's uid=/gid= tmpfs options ("unknown mount option");
 // its U option chowns the tmpfs to the container user (WorkerUID:WorkerGID).
