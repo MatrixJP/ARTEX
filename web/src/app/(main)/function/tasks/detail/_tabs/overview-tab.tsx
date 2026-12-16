@@ -1317,6 +1317,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         </Card>
       )}
 
+      {/* Closeout — the end-of-task tally and what it still owes. Rendered whenever
+          the task has findings: the owed list is actionable at any point, not only
+          after the task settles. */}
+      <TaskCloseoutCard taskId={taskId} />
+
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         <StatCard label={t("Open intents")} value={open.length} icon={ShieldCheckIcon} sub={t("frontier open")} />
@@ -1329,6 +1334,92 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         />
       </div>
     </div>
+  );
+}
+
+// TaskCloseoutCard shows the end-of-task finding tally and the findings it still
+// owes work on. The numbers come from GET /tasks/{id}/closeout, not from the
+// settle activity: remediation is often written after the task ends, so a one-shot
+// log line would go stale behind the truth.
+//
+// Nothing is fetched while the task still has no findings — an empty card above an
+// empty findings list is noise, and the endpoint would answer with zeros anyway.
+function TaskCloseoutCard({ taskId }: { taskId: string }) {
+  const { data, error, isLoading } = useQuery({
+    queryKey: queryKeys.taskCloseout(taskId),
+    queryFn: () => api.taskCloseout(taskId),
+    enabled: taskId !== "",
+    // Remediation is usually written after the task settles, so the owed list has
+    // to move on its own; 15s is slow enough to be free next to the 3s overview poll.
+    refetchInterval: 15000,
+  });
+  if (isLoading && !data) return null;
+  if (error && !data) return null;
+  if (!data || data.total === 0) return null;
+
+  const owed = data.owed ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <ListChecksIcon className="size-4 text-emerald-500" /> {t("Closeout")}
+        </CardTitle>
+        <CardDescription>{data.summary}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+          <div>
+            <div className="text-2xl font-semibold tabular-nums text-emerald-600">{data.verified}</div>
+            <div className="text-xs text-muted-foreground">{t("Verified")}</div>
+          </div>
+          <div>
+            <div className="text-2xl font-semibold tabular-nums text-amber-600">{data.unverified}</div>
+            <div className="text-xs text-muted-foreground">{t("Unverified")}</div>
+          </div>
+          <div>
+            <div className="text-2xl font-semibold tabular-nums">{data.blocked}</div>
+            <div className="text-xs text-muted-foreground">{t("Blocked")}</div>
+          </div>
+          <div>
+            <div className="text-2xl font-semibold tabular-nums">{data.total}</div>
+            <div className="text-xs text-muted-foreground">{t("Total findings")}</div>
+          </div>
+        </div>
+
+        {owed.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-xs font-medium text-muted-foreground">
+              {t("Still owed ({count})", { count: owed.length })}
+            </div>
+            {owed.slice(0, 10).map((f) => (
+              <a
+                key={f.id}
+                href={`/function/findings/detail?id=${encodeURIComponent(f.id)}&from_task=${encodeURIComponent(taskId)}`}
+                className="flex items-center gap-2 text-sm hover:underline"
+              >
+                <StatusBadge domain="severity" value={f.severity} dot />
+                <span className="min-w-0 flex-1 truncate">{f.summary}</span>
+                {f.no_remediation && (
+                  <Badge variant="outline" className="shrink-0 text-xs">
+                    {t("No fix advice")}
+                  </Badge>
+                )}
+                {f.unbound && (
+                  <Badge variant="outline" className="shrink-0 text-xs">
+                    {t("No evidence bound")}
+                  </Badge>
+                )}
+              </a>
+            ))}
+            {owed.length > 10 && (
+              <p className="text-xs text-muted-foreground">
+                {t("Only the first 10 are shown; {count} more still owe work.", { count: owed.length - 10 })}
+              </p>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

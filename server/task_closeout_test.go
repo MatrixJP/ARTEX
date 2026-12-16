@@ -22,3 +22,15 @@ func TestCloseoutSummary(t *testing.T) {
 		t.Fatalf("empty closeout: %q", s)
 	}
 }
+
+// The owed-row label is clipped for display; a multibyte summary must not be cut
+// mid-character.
+func TestCloseoutTruncate(t *testing.T) {
+	if got := closeoutTruncate("short", 10); got != "short" {
+		t.Fatalf("short clipped: %q", got)
+	}
+	got := closeoutTruncate("漏洞一漏洞二漏洞三", 3)
+	if got != "漏洞一…" {
+		t.Fatalf("rune clip: %q", got)
+	}
+}

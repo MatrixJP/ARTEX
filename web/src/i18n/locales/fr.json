@@ -2989,5 +2989,10 @@
   "Hint written": "Indication écrite",
   "In shadow mode nothing acts on these.": "En mode observation, rien n'agit sur ces signaux.",
   "Sandbox egress closed": "Sortie sandbox fermée",
-  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Cette tâche n'a pas encore d'egress approuvé par un opérateur, donc chaque connexion sandbox est refusée. Ajoutez des hôtes sous Overview → Test scope (approuvé par l'opérateur)."
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Cette tâche n'a pas encore d'egress approuvé par un opérateur, donc chaque connexion sandbox est refusée. Ajoutez des hôtes sous Overview → Test scope (approuvé par l'opérateur).",
+  "Closeout": "Clôture",
+  "Still owed ({count})": "Reste {count} point(s)",
+  "No fix advice": "Pas de conseil de correction",
+  "No evidence bound": "Aucune preuve liée",
+  "Only the first 10 are shown; {count} more still owe work.": "Seules les 10 premières sont affichées ; {count} autres restent à traiter."
 }

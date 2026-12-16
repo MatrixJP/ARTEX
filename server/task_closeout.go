@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -132,14 +133,101 @@ func (e *Engine) emitCloseout(t *Task) {
 	}
 	meta, _ := json.Marshal(map[string]any{
 		"closeout": map[string]any{
-			"total":                c.Total,
-			"verified":             c.Verified,
-			"unverified":           c.Unverified,
-			"blocked":              c.Blocked,
-			"by_severity":          c.BySeverity,
-			"missing_remediation":  c.MissingRemediation,
-			"unbound_evidence":     c.Unbound,
+			"total":               c.Total,
+			"verified":            c.Verified,
+			"unverified":          c.Unverified,
+			"blocked":             c.Blocked,
+			"by_severity":         c.BySeverity,
+			"missing_remediation": c.MissingRemediation,
+			"unbound_evidence":    c.Unbound,
 		},
 	})
 	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: c.CloseoutSummary(), Metadata: meta})
+}
+
+// taskCloseout serves the end-of-task tally on demand. The settle path emits it
+// once as an activity, but the overview reads it live: a finding's remediation can
+// be written after the task settled, and the numbers must not go stale behind a
+// one-shot log line.
+func (s *Server) taskCloseout(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "invalid task id")
+		return
+	}
+	c, err := TaskCloseout(s.m.PG(), id)
+	if err != nil {
+		log.Printf("[closeout] task %d: findings unreadable: %v", id, err)
+		writeErr(w, 500, "closeout unavailable: could not read findings, retry")
+		return
+	}
+	owed, err := closeoutOwedFindings(s.m.PG(), id)
+	if err != nil {
+		// The counts stand on their own; a failed id lookup only costs the links.
+		log.Printf("[closeout] task %d: owed finding ids unreadable: %v", id, err)
+		owed = []closeoutOwedFinding{}
+	}
+	writeJSON(w, 200, map[string]any{
+		"summary":             c.CloseoutSummary(),
+		"total":               c.Total,
+		"verified":            c.Verified,
+		"unverified":          c.Unverified,
+		"blocked":             c.Blocked,
+		"by_severity":         c.BySeverity,
+		"missing_remediation": c.MissingRemediation,
+		"unbound_evidence":    c.Unbound,
+		"owed":                owed,
+	})
+}
+
+// closeoutOwedFinding is one finding the closeout still owes work on, with the
+// reason so the UI can link straight to it.
+type closeoutOwedFinding struct {
+	ID            string `json:"id"`      // standalone findings-table id
+	Summary       string `json:"summary"` // truncated, for the row label
+	Severity      string `json:"severity"`
+	NoRemediation bool   `json:"no_remediation"`
+	Unbound       bool   `json:"unbound"`
+}
+
+// closeoutOwedFindings lists the findings missing remediation advice or bound
+// traffic evidence, worst severity first.
+func closeoutOwedFindings(pg *db.DB, taskID int64) ([]closeoutOwedFinding, error) {
+	if taskID <= 0 || pg == nil {
+		return nil, nil
+	}
+	rows, err := pg.Query(`
+SELECT id, COALESCE(NULLIF(name,''), NULLIF(vulnclass,''), summary), COALESCE(severity,''),
+       COALESCE(remediation,'') = '',
+       NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.finding_id=findings.id)
+FROM findings
+WHERE task_id=$1 AND (COALESCE(remediation,'') = ''
+   OR NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.finding_id=findings.id))
+ORDER BY CASE COALESCE(severity,'low') WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []closeoutOwedFinding{}
+	for rows.Next() {
+		var f closeoutOwedFinding
+		var id int64
+		if err := rows.Scan(&id, &f.Summary, &f.Severity, &f.NoRemediation, &f.Unbound); err != nil {
+			return nil, err
+		}
+		f.ID = i64s(id)
+		f.Summary = closeoutTruncate(f.Summary, 120)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// closeoutTruncate clips a row label to n runes with an ellipsis. Rune-based so a
+// multibyte summary never splits mid-character.
+func closeoutTruncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

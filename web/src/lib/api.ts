@@ -27,6 +27,8 @@ import type {
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
+  CloseoutSummary,
+  CloseoutView,
   CommandRecord,
   Company,
   CompanyScopeMutation,
@@ -1011,6 +1013,9 @@ export const api = {
     }));
   },
   activityDetail: (id: number, task?: string) => get<{ detail: string }>(`/exploration/activity/${id}${tq(task)}`),
+  // End-of-task finding tally. Served live rather than read off the settle activity:
+  // remediation can be written after the task settled.
+  taskCloseout: (task: string) => get<CloseoutView>(`/tasks/${encodeURIComponent(task)}/closeout`),
   // Reverse-paginated session history. session = "main" | "plan" | "intent:<id>".
   // before=0 → latest page; before=<id> → the older page ending before that id.
   // snapshotCursor is the TASK-level max id at query time — open the task SSE at

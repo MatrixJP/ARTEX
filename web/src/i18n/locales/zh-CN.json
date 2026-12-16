@@ -2989,5 +2989,10 @@
   "Hint written": "已写入提示",
   "In shadow mode nothing acts on these.": "影子模式下，不会依据这些信号采取任何行动。",
   "Sandbox egress closed": "沙箱出网已关闭",
-  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "此任务尚无操作员批准的出网范围，沙箱内所有连接都会被拒绝。请在「概览 → 测试范围」中添加主机（操作员批准）。"
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "此任务尚无操作员批准的出网范围，沙箱内所有连接都会被拒绝。请在「概览 → 测试范围」中添加主机（操作员批准）。",
+  "Closeout": "收尾",
+  "Still owed ({count})": "仍欠 {count} 项",
+  "No fix advice": "无修复建议",
+  "No evidence bound": "未绑定证据",
+  "Only the first 10 are shown; {count} more still owe work.": "仅显示前 10 项；还有 {count} 项欠着。"
 }

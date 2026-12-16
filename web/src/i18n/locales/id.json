@@ -2989,5 +2989,10 @@
   "Hint written": "Petunjuk ditulis",
   "In shadow mode nothing acts on these.": "Dalam mode bayangan, tidak ada tindakan yang diambil terhadap ini.",
   "Sandbox egress closed": "Egress sandbox ditutup",
-  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Task ini belum punya egress yang disetujui operator, jadi setiap koneksi sandbox ditolak. Tambahkan host di Overview → Test scope (disetujui operator)."
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Task ini belum punya egress yang disetujui operator, jadi setiap koneksi sandbox ditolak. Tambahkan host di Overview → Test scope (disetujui operator).",
+  "Closeout": "Penutupan",
+  "Still owed ({count})": "Masih {count} yang tertunda",
+  "No fix advice": "Tanpa saran perbaikan",
+  "No evidence bound": "Belum ada bukti terikat",
+  "Only the first 10 are shown; {count} more still owe work.": "Hanya 10 pertama ditampilkan; {count} lainnya masih tertunda."
 }

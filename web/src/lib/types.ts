@@ -747,6 +747,22 @@ export type CloseoutSummary = {
   unbound_evidence: number;
 };
 
+// CloseoutOwedFinding is one finding the closeout still owes work on.
+export type CloseoutOwedFinding = {
+  id: string;
+  summary: string;
+  severity: string;
+  no_remediation: boolean;
+  unbound: boolean;
+};
+
+// CloseoutView is GET /api/tasks/{id}/closeout: the end-of-task tally plus the
+// findings it still owes work on, so the overview can link straight to them.
+export type CloseoutView = CloseoutSummary & {
+  summary: string;
+  owed: CloseoutOwedFinding[];
+};
+
 export interface Activity {
   seq: number;
   intent_id?: string;
