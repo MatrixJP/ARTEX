@@ -165,10 +165,19 @@ func insertTargetScopeEgress(tx *sql.Tx, taskID int64, rules []TaskInterceptRule
 		if kind == "" || (dom == "" && net == "") {
 			continue
 		}
+		// An empty domain/net must be SQL NULL, not '': the ::cidr cast rejects
+		// the empty string, and upsertTaskScope passes nil for the same reason.
+		var domVal, netVal any
+		if dom != "" {
+			domVal = dom
+		}
+		if net != "" {
+			netVal = net
+		}
 		if _, err := tx.Exec(`
 INSERT INTO task_scope(task_id, kind, domain, net, value, source, reason, expanded, approved_by_operator)
-VALUES ($1,$2,NULLIF($3,''),$4::cidr,NULL,'manual','target named at task creation',false,true)
-ON CONFLICT DO NOTHING`, taskID, kind, dom, net); err != nil {
+VALUES ($1,$2,$3,$4::cidr,NULL,'manual','target named at task creation',false,true)
+ON CONFLICT DO NOTHING`, taskID, kind, domVal, netVal); err != nil {
 			return fmt.Errorf("freeze target scope %q: %w", pattern, err)
 		}
 	}

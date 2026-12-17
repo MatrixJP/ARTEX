@@ -353,7 +353,12 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, descripti
 	// target frozen as approved task scope in the same transaction: the gate is
 	// on for it, and the sandbox egress allowlist must contain the target too,
 	// otherwise the task is gated but cannot reach what it was asked to test.
-	if !hasScope && targetScoped {
+	//
+	// The condition is "no company", not "no scope": a task with rules but no
+	// company link is exactly the target-only case, and hasScope is true for it
+	// because rules count as scope. Testing hasScope here skipped the freeze for
+	// every task the branch exists for.
+	if len(opts.CompanyIDs) == 0 && targetScoped {
 		if err := insertTargetScopeEgress(tx, t.ID, opts.InterceptRules); err != nil {
 			return nil, err
 		}
