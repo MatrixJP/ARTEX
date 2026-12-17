@@ -193,6 +193,11 @@ persist_docker_sock(){
   ok "Docker API socket: $DOCKER_SOCK_RESOLVED"
 }
 
+# SKILLS_VOLUME_SEEN is set when the desktop overlay mounts /app/skills from a
+# named volume, which is the case where a rebuilt image does NOT deliver new
+# skills to the running container (see sync_skills_volume).
+SKILLS_VOLUME_SEEN=0
+
 # apply_compose_desktop_overlay layers docker-compose.desktop.yml on macOS and
 # Docker Desktop so /app/data|/keys|/skills use named volumes (isolation
 # self-test). On OrbStack it also layers docker-compose.orbstack.yml so the
@@ -211,6 +216,7 @@ apply_compose_desktop_overlay(){
   fi
   [ "$apply" = 1 ] || return 0
   COMPOSE_CMD+=(-f docker-compose.yml -f docker-compose.desktop.yml)
+  SKILLS_VOLUME_SEEN=1
   ok "Docker Desktop/macOS: layering docker-compose.desktop.yml (named volumes for data/keys/skills)"
   if [ -f docker-compose.orbstack.yml ] && command -v docker >/dev/null 2>&1; then
     os_name="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
@@ -252,6 +258,29 @@ detect_compose(){
   return 1
 }
 
+# sync_skills_volume copies the checkout's skills/ into the container's
+# /app/skills after the restart.
+#
+# docker-compose.desktop.yml mounts a NAMED VOLUME at /app/skills so the
+# isolation self-test's chown/chmod take effect on Docker Desktop. A named
+# volume is seeded from the image only the FIRST time it is created: every
+# later rebuild leaves the old copy in place. So on that overlay a new skill
+# shipped in a release never reaches the running server, and the agent simply
+# stops seeing it — no error, no log line, just a missing capability.
+#
+# The copy is additive (compose cp merges, it does not wipe), so an operator's
+# own skills under /app/skills survive. Native-Linux installs bind-mount
+# ./skills and need nothing here.
+sync_skills_volume(){
+  [ "$SKILLS_VOLUME_SEEN" = 1 ] || return 0
+  [ -d skills ] || { warn "no skills/ directory in this checkout; skipping the skills sync"; return 0; }
+  if ! "${COMPOSE_CMD[@]}" cp ./skills/. artex:/app/skills >/dev/null 2>&1; then
+    warn "could not copy skills/ into artex:/app/skills — a skill shipped in this release may not be visible to the agents yet. Retry with: ${COMPOSE_CMD[*]} cp ./skills/. artex:/app/skills"
+    return 0
+  fi
+  ok "Skills synced into the /app/skills volume (a named volume is not refreshed by an image rebuild)"
+}
+
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 \
@@ -276,6 +305,7 @@ update_docker(){
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex artex-runner
+  sync_skills_volume
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f artex"
   info "Clean up old images (optional): docker image prune -f"
