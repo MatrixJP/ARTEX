@@ -31,9 +31,14 @@
 #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data
 #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./skills/. artex:/app/skills
 #
-# This overlay does NOT remount the runner's ./data/tasks workspace. On macOS,
-# worker uid 10001 often cannot write host-bound /workspace; layer
-# docker-compose.orbstack.yml as well (or chmod the host task dirs) — see INSTALL.md.
+# This overlay does NOT remount the runner's ./data/tasks workspace by itself:
+# the runner still bind-mounts the HOST ./data/tasks, while the artex service
+# above writes its run directories into the named `data` volume — two different
+# directories, so the worker's /workspace/i<N> never exists and every Bash exec
+# dies on chdir. Layer docker-compose.orbstack.yml (macOS) or
+# docker-compose.desktop-runner.yml (Docker Desktop) to point the runner at the
+# same named volume; on native Linux the base file's host bind mounts already
+# agree, so no overlay is needed there. See INSTALL.md.
 services:
   artex:
     # Overrides the base artex bind mounts by container path: these three named
@@ -43,6 +48,18 @@ services:
       - data:/app/data
       - keys:/app/keys
       - skills:/app/skills
+
+  # Docker Desktop on macOS/Windows cannot bind-mount a named volume's subpath,
+  # so the runner keeps its host bind mount but is pointed AT the named volume's
+  # host location, the same trick the orbstack overlay uses. The host path is
+  # stable per project; override with ARTEX_HOST_WORKSPACE_ROOT if needed.
+  artex-runner:
+    volumes:
+      - ${ARTEX_HOST_WORKSPACE_ROOT:-/var/lib/docker/volumes/${COMPOSE_PROJECT_NAME}_data/_data/tasks}:/app/data/tasks
+      - ${ARTEX_HOST_AUDIT_ROOT:-/var/lib/docker/volumes/${COMPOSE_PROJECT_NAME}_data/_data/egress-audit}:/app/data/egress-audit
+    environment:
+      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-/var/lib/docker/volumes/${COMPOSE_PROJECT_NAME}_data/_data/tasks}
+      ARTEX_HOST_AUDIT_ROOT: ${ARTEX_HOST_AUDIT_ROOT:-/var/lib/docker/volumes/${COMPOSE_PROJECT_NAME}_data/_data/egress-audit}
 
 volumes:
   data:
