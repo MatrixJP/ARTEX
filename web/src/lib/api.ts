@@ -322,6 +322,9 @@ export type TaskEgressView = {
   audit_written: boolean;
   audit_size: number;
   audit_mtime: string;
+  audit_first: string;
+  audit_last: string;
+  audit_lines: number;
   entries: TaskEgressEntry[] | null;
   entries_truncated: boolean;
 };

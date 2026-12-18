@@ -20,6 +20,10 @@ import (
 const (
 	egressTailBytes  = 256 << 10
 	egressMaxEntries = 100
+	// auditCoverageBytes bounds the scan that computes the audit file's
+	// coverage interval; a file larger than this reports the interval of the
+	// window read, never a claim about the whole file.
+	auditCoverageBytes = 4 << 20
 )
 
 // taskEgressScopeErrorLabel is what the card shows when the task scope cannot
@@ -36,6 +40,13 @@ type taskEgressResponse struct {
 	AuditWritten     bool                     `json:"audit_written"`
 	AuditSize        int64                    `json:"audit_size"`
 	AuditMTime       string                   `json:"audit_mtime"`
+	// AuditFirst/AuditLast/AuditLines are the interval the audit file
+	// actually covers (first and last record timestamp, accepted line count),
+	// read from the file itself so the panel does not need the proxy's
+	// in-memory state. Empty when no record could be read.
+	AuditFirst string `json:"audit_first"`
+	AuditLast  string `json:"audit_last"`
+	AuditLines int64  `json:"audit_lines"`
 	Entries          []sandbox.EgressLogEntry `json:"entries"`
 	EntriesTruncated bool                     `json:"entries_truncated"`
 }
@@ -76,7 +87,55 @@ func (s *Server) taskEgress(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.AllowRuleCount = countTaskAllowRules(pg, tid)
 	resp.AuditWritten, resp.AuditSize, resp.AuditMTime, resp.Entries, resp.EntriesTruncated = tailEgressLog(s.m.dir, strconv.FormatInt(tid, 10))
+	// The coverage interval is read from the file itself: the first and last
+	// record timestamps and the total line count, so the panel can state what
+	// window the audit actually covers without the proxy's in-memory state.
+	resp.AuditFirst, resp.AuditLast, resp.AuditLines = auditCoverage(s.m.dir, strconv.FormatInt(tid, 10))
 	writeJSON(w, 200, resp)
+}
+
+// auditCoverage scans the task's egress.jsonl for its first and last record
+// timestamp and its total line count. It reads at most auditCoverageBytes so
+// a huge file does not stall the endpoint; a file larger than that reports the
+// interval of the window it read (AuditLines counts every newline seen plus
+// one for the final line). Any error leaves the interval empty.
+func auditCoverage(dataDir, taskID string) (first, last string, lines int64) {
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	rel := filepath.Join("egress-audit", taskID, "egress.jsonl")
+	lfi, err := root.Lstat(rel)
+	if err != nil || !lfi.Mode().IsRegular() {
+		return
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, auditCoverageBytes))
+	if err != nil {
+		return
+	}
+	for _, line := range bytes.Split(buf, []byte{'\n'}) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		lines++
+		var e struct {
+			TS string `json:"ts"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.TS == "" {
+			continue
+		}
+		if first == "" {
+			first = e.TS
+		}
+		last = e.TS
+	}
+	return
 }
 
 // countTaskAllowRules reports the task's enabled allow rules that actually grant

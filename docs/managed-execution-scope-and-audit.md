@@ -30,14 +30,14 @@ what this revision replaces and what remains an acceptance requirement.
 | Private execution network and final-dial scope checks | **Main: implemented for enrolled paths** | [sandbox/policy.go](../sandbox/policy.go), [sandbox/proxy.go](../sandbox/proxy.go), [docker-compose.yml](../docker-compose.yml). Per-task internal network and domain/CIDR proxy; panel HTTP/WebFetch have separate scope checks. This is not the entire proposed policy gateway. |
 | Operator scope cannot be widened by agent-discovered assets | **Main: implemented with regression coverage** | [server/sandbox.go](../server/sandbox.go), [scope-drift tests](../server/sandbox_scope_drift_test.go), [company-grant tests](../server/sandbox_company_egress_test.go). Operator-approved scope and approved company snapshots; task intercept allow rules also enter the egress scope. Target-gate approval alone does not widen task egress. |
 | Execution failure/timeout cleanup and deletion | **Main: hardened by merged #764** | [PR #764](https://github.com/BaaRai/ARTEX/pull/764), [exec cleanup tests](../sandbox/exec_cleanup_test.go), [concurrency tests](../sandbox/exec_concurrency_test.go). Unprovable completion/timeouts remove the captured worker; Delete removes worker before network and retains failed cleanup state. This does not prove all policy-revocation/tunnel semantics. |
-| Process and resource containment | **Main: baseline limits implemented** | Non-root worker, read-only rootfs, dropped capabilities, no-new-privileges, Docker CPU/memory/PID limits and bounded exec output. Whole-task network quotas, accounting across panel/MCP/proxy paths and a complete capability matrix remain open. |
+| Process and resource containment | **Main: baseline limits implemented** | Non-root worker, read-only rootfs, dropped capabilities, no-new-privileges, Docker CPU/memory/PID limits and bounded exec output. Whole-task network quotas are now implemented at the egress proxy (`ARTEX_EGRESS_MAX_BYTES` / `ARTEX_EGRESS_MAX_CONNS`, refused as `quota_exceeded`); accounting across panel/MCP/proxy paths and a complete capability matrix remain open. |
 | Connection metadata outside worker control | **Main: implemented** | Proxy-only `egress.jsonl` contains task, host/port, resolved address, decision/protocol and bytes. Main's CONNECT/SOCKS are opaque; these logs are not a full URL index. |
 | Capture-independent HTTP(S) URL/time search | **Pending PR #596: implemented, not merged** | [#596](https://github.com/BaaRai/ARTEX/pull/596), reviewed head `203185f`. Includes existing producers, Docker HTTPS inspection, task proxy authentication, trusted collection and SQLite search/UI. Read the limitations below before calling audit complete. |
 | Exact task/run/tool/action/policy/approval provenance | **Partial / open** | #596 has trusted identities where available; Docker observations identify a task, not an exact worker/run/Bash invocation. A common policy-revision/approval/evidence graph is not implemented. |
 | Recognizable secondary destinations and SSRF/RCE investigation | **Open** | Submitted-target and command/artifact indexing, exact triggering-action links and independently correlated receipts are missing. A remote second hop is outside Docker's network boundary. |
 | One authoritative action/policy/budget contract for every executor | **Partial / open** | Scope checks, target gate, judge and scheduler budgets already exist. Typed deny/port/protocol/method/path rules, independent indirect-action authorization, cross-path consistency and bounded revocation need further implementation/qualification. |
 | Remote-content prompt-injection protection | **Existing layers; end-to-end qualification incomplete** | Code-owned prompt tails, nonce framing and judge warnings exist. Docker bounds some resulting actions; neither Docker nor successful boundary unit tests proves model immunity or complete summary/handoff provenance. |
-| Strict audit durability and complete coverage intervals | **Open** | #596 uses bounded best-effort queues/spools and reports detected loss. It does not stop all work on audit loss or implement a durable, complete coverage-interval ledger. |
+| Strict audit durability and complete coverage intervals | **Implemented at the egress proxy** | The proxy's strict mode (`ARTEX_EGRESS_AUDIT_STRICT=true`) counts a line the file cannot take, spools up to 4096 of them, and refuses new work while the file is behind; the coverage interval (first/last timestamp, accepted count) is tracked in every mode and surfaced by `GET /api/tasks/{id}/egress` (`audit_first`/`audit_last`/`audit_lines`). #596's bounded best-effort queues and detected-loss reporting remain separate; a durable, complete coverage-interval ledger across all producers is still open. |
 | New Go/bubblewrap runtime as a release prerequisite | **Replaced by Docker** | [Backend decision](bubblewrap-backend-plan.md). Preserve the old document path for links; a future alternative requires its own demonstrated need and qualification. |
 
 ## Current architecture and trust boundaries
@@ -70,10 +70,13 @@ mutually distrusting per-agent/per-run isolation. A timeout destroying that work
 also terminates sibling executions in the same task. Other tasks keep their own
 workers. Workspace contents survive worker recreation by design.
 
-At the pinned main baseline the runner API is authenticated, but the worker-facing
-HTTP/SOCKS proxies do not yet require #596's task credentials. Broad CIDR grants
+At the pinned main baseline the runner API is authenticated, and the worker-facing
+HTTP/SOCKS proxies now require a per-task credential (`ARTEX_PROXY_TOKEN`,
+carried as the userinfo of the worker's proxy URLs; a missing or wrong one is
+refused and logged as `auth_failed`). Broad CIDR grants
 must account for peer-proxy reachability; a private audit mount alone does not
-prove which task initiated a request through that proxy.
+prove which task initiated a request through that proxy, which the credential
+now does.
 
 Bash and custom command tools use the runner when required. Native HTTP and
 WebFetch run in the panel and use task-scope validation/pinned dialers; they do not

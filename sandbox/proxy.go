@@ -143,12 +143,33 @@ func NewEgressProxy(policy *EgressPolicy) *EgressProxy {
 	return ep
 }
 
+// checkProxyAuth reports whether a request carries the task's proxy
+// credential. With no ProxyToken configured every request is admitted (the
+// credential-less behaviour); with one, the request must present it as
+// Proxy-Authorization: Basic <token>: (the userinfo of the proxy URL the
+// worker was given). A missing or wrong credential is a refusal, not a policy
+// denial: it is logged as auth_failed so an operator can tell a forgery from a
+// scope refusal.
+func (p *EgressProxy) checkProxyAuth(r *http.Request) bool {
+	tok := p.Policy.ProxyToken
+	if tok == "" {
+		return true
+	}
+	_, pass, ok := r.BasicAuth()
+	return ok && pass == tok
+}
+
 // ServeHTTP handles both HTTP CONNECT tunnels and plain HTTP proxy requests.
 func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A strict audited task refuses new work while its egress log is behind,
 	// so the task never runs on a window the file does not cover.
 	if p.Policy.AuditBehind() {
 		http.Error(w, "egress audit log behind; refusing new work", http.StatusServiceUnavailable)
+		return
+	}
+	if !p.checkProxyAuth(r) {
+		p.Policy.logDecision(r.Host, 0, "", p.proto("http"), "auth_failed", 0)
+		http.Error(w, "proxy credential required", http.StatusProxyAuthRequired)
 		return
 	}
 	if r.Method == http.MethodConnect {
@@ -194,6 +215,12 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress denied: ADB endpoints are only reachable over filtered SOCKS5", http.StatusForbidden)
 		return
 	}
+	// The task's network budget is spent here, after the scope check and
+	// before the dial: a refused connection is a spent budget, not a denial.
+	if err := pol.ReserveConn(host, port, p.proto("https-connect")); err != nil {
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		return
+	}
 	var up net.Conn
 	if p.Capture != nil {
 		// The policy decides first, exactly as for a direct tunnel; only an
@@ -231,6 +258,7 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
 	n := relayBidirectional(clientConn, buf, up)
+	pol.ChargeBytes(n)
 	pol.logDecision(host, port, addr.String(), p.proto("https-connect"), "allow", n)
 }
 
@@ -246,6 +274,12 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	host, port, err := splitHostPortDefault(r.URL.Host, defaultPort)
 	if err != nil {
 		http.Error(w, "bad target host", http.StatusBadRequest)
+		return
+	}
+	// The task's network budget is spent here, after the scope check and
+	// before the request goes out.
+	if err := p.Policy.ReserveConn(host, port, p.proto("http")); err != nil {
+		http.Error(w, err.Error(), http.StatusTooManyRequests)
 		return
 	}
 	outReq := r.Clone(r.Context())
@@ -316,6 +350,7 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	n, _ := io.Copy(w, resp.Body)
+	p.Policy.ChargeBytes(n)
 	p.Policy.logDecision(host, port, addr.String(), p.proto("http"), "allow", n)
 }
 
@@ -345,7 +380,7 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	}
 	br := bufio.NewReader(c)
 
-	// 1) Greeting: VER, NMETHODS, METHODS...
+	// Greeting: VER, NMETHODS, METHODS...
 	ver, err := br.ReadByte()
 	if err != nil || ver != 0x05 {
 		return
@@ -358,9 +393,52 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	if _, err := io.ReadFull(br, methods); err != nil {
 		return
 	}
-	// Select NO AUTHENTICATION REQUIRED (0x00)
-	if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
-		return
+	// Select the method: username/password (0x02) when the task's proxy has a
+	// credential and the client offered it, otherwise no authentication (0x00).
+	// A credential-less client against a credentialed proxy is refused below,
+	// after the request, so the refusal is logged.
+	wantAuth := p.Policy.ProxyToken != ""
+	offerUserPass := false
+	for _, m := range methods {
+		if m == 0x02 {
+			offerUserPass = true
+			break
+		}
+	}
+	if wantAuth && offerUserPass {
+		if _, err := c.Write([]byte{0x05, 0x02}); err != nil {
+			return
+		}
+		// RFC 1929: VER, ULEN, UNAME, PLEN, PASSWD.
+		var ulen byte
+		if _, err := io.ReadFull(br, []byte{ulen}); err != nil {
+			return
+		}
+		uname := make([]byte, int(ulen))
+		if _, err := io.ReadFull(br, uname); err != nil {
+			return
+		}
+		var plen byte
+		if _, err := io.ReadFull(br, []byte{plen}); err != nil {
+			return
+		}
+		passwd := make([]byte, int(plen))
+		if _, err := io.ReadFull(br, passwd); err != nil {
+			return
+		}
+		if string(passwd) != p.Policy.ProxyToken {
+			p.Policy.logDecision(string(uname), 0, "", p.proto("socks5"), "auth_failed", 0)
+			_, _ = c.Write([]byte{0x01, 0x01})
+			return
+		}
+		if _, err := c.Write([]byte{0x01, 0x00}); err != nil {
+			return
+		}
+	} else {
+		// Select NO AUTHENTICATION REQUIRED (0x00)
+		if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
+			return
+		}
 	}
 
 	// 2) Request: VER, CMD, RSV, ATYP, DST.ADDR, DST.PORT
@@ -408,10 +486,24 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	}
 	port := int(binary.BigEndian.Uint16(portBuf))
 
+	// A credentialed proxy refuses a client that did not authenticate: the
+	// greeting chose no-authentication, so this connection carries no token.
+	if wantAuth && !offerUserPass {
+		p.Policy.logDecision(host, port, "", p.proto("socks5"), "auth_failed", 0)
+		_, _ = c.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+
 	pol, err := p.Policy.current(ctx)
 	if err != nil {
 		p.Policy.logDecision(host, port, "", p.proto("socks5"), "deny", 0)
 		_, _ = c.Write([]byte{0x05, 0x02, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	// The task's network budget is spent here, after the scope check and
+	// before the dial: a refused connection is a spent budget, not a denial.
+	if err := pol.ReserveConn(host, port, p.proto("socks5")); err != nil {
+		_, _ = c.Write([]byte{0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
 	}
 	up, addr, err := pol.DialPinned(ctx, host, port, p.proto("socks5"))
@@ -444,6 +536,7 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 		if refused {
 			decision = "deny_adb"
 		}
+		pol.ChargeBytes(n)
 		pol.logDecision(host, port, addr.String(), p.proto("socks5"), decision, n)
 		return
 	}
@@ -451,6 +544,7 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	_ = c.SetDeadline(time.Time{})
 	_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 	n := relayBidirectional(c, br, up)
+	pol.ChargeBytes(n)
 	pol.logDecision(host, port, addr.String(), p.proto("socks5"), "allow", n)
 }
 

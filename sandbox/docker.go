@@ -89,6 +89,18 @@ type DockerConfig struct {
 	// hops. Empty dials targets directly, as before. The runner publishes
 	// it to each proxy as ARTEX_EGRESS_UPSTREAMS.
 	Upstreams []string
+	// EgressMaxBytes and EgressMaxConns are the whole-task network budget the
+	// runner publishes to each task proxy (ARTEX_EGRESS_MAX_BYTES /
+	// ARTEX_EGRESS_MAX_CONNS): the total bytes and connection count the task's
+	// proxy may spend before it refuses new connections. Zero (unset) is
+	// unlimited, as before.
+	EgressMaxBytes int64
+	EgressMaxConns int64
+	// EgressAuditStrict turns on strict audit durability for every task proxy
+	// the runner starts (ARTEX_EGRESS_AUDIT_STRICT=true): a line the task's
+	// egress log cannot take is counted, and the proxy then refuses new work
+	// while the file is behind. Off by default (best-effort logging).
+	EgressAuditStrict bool
 }
 
 // captureRequest is the capture state one exec request asks for.
@@ -128,6 +140,15 @@ type taskContainers struct {
 	workerCapture    bool
 	workerExtraHosts string
 	workerRecovered  bool
+	// proxyToken is the task's proxy credential: generated once per task, it
+	// is published to the proxy (ARTEX_PROXY_TOKEN) and carried as the
+	// userinfo of the worker's proxy URLs. Empty keeps the credential-less
+	// behaviour. Protected by cleanupMu.
+	proxyToken string
+	// workerProxyToken is the proxy token the running worker's URLs carry.
+	// A token change (a runner restart regenerated it) recreates the worker,
+	// whose URLs would otherwise hold the stale credential.
+	workerProxyToken string
 	// cleanupMu serializes creation, recovery on exec, and cleanup for this task.
 	// Commands may execute concurrently, but lifecycle changes share this lock.
 	cleanupMu sync.Mutex
@@ -1291,6 +1312,19 @@ func extraHostsFingerprint(hosts []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// newProxyToken generates one task's proxy credential: 32 random bytes, hex.
+// It rides in the worker's proxy URLs and is the only value the task's proxy
+// admits, so it must be unguessable.
+func newProxyToken() string {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		// crypto/rand does not fail on the supported platforms; a panic here
+		// is louder than a silently credential-less task.
+		panic("crypto/rand: " + err.Error())
+	}
+	return hex.EncodeToString(buf[:])
+}
+
 func (b *DockerBackend) applyTaskExtraHosts(hostCfg map[string]any) {
 	if len(b.cfg.TaskExtraHosts) > 0 {
 		hostCfg["ExtraHosts"] = b.cfg.TaskExtraHosts
@@ -1328,6 +1362,12 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 	tc.netName = netName
 	proxyName := ProxyName(taskID)
 	workerName := "artex-worker-" + taskID
+	// The task's proxy credential is generated once and kept for the task's
+	// life: the proxy admits only this token, and the worker's proxy URLs
+	// carry it, so another task cannot borrow the attribution.
+	if tc.proxyToken == "" {
+		tc.proxyToken = newProxyToken()
+	}
 	if capture != nil {
 		tc.capture = capture.on && b.cfg.CaptureUpstream != ""
 		tc.captureToken = capture.token
@@ -1336,6 +1376,14 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 	// that never turns capture on is not recreated. A new capture token (the
 	// panel restarted) recreates a chained proxy, which holds the old one.
 	sh := scopeFingerprint(scopeDomains, scopeCIDRs, denyRules)
+	// The proxy's budget and audit mode are part of its identity: changing
+	// one must recreate the proxy, not leave the old limits running.
+	if b.cfg.EgressMaxBytes > 0 || b.cfg.EgressMaxConns > 0 {
+		sh += fmt.Sprintf("|quota=%d,%d", b.cfg.EgressMaxBytes, b.cfg.EgressMaxConns)
+	}
+	if b.cfg.EgressAuditStrict {
+		sh += "|audit=strict"
+	}
 	extraHostsHash := extraHostsFingerprint(b.cfg.TaskExtraHosts)
 	if tc.capture {
 		sh += "|capture=" + b.cfg.CaptureUpstream + "|" + b.cfg.CaptureNet + "|" + tc.captureToken
@@ -1343,6 +1391,17 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 	// A worker without the capture CA mount (created before the runner had a
 	// capture upstream) cannot trust the recording CA: replace it.
 	if tc.capture && tc.workerID != "" && !tc.workerCapture {
+		if err := b.removeContainer(ctx, tc.workerID); err != nil {
+			return nil, err
+		}
+		tc.workerID = ""
+		tc.workerExtraHosts = ""
+		tc.workerRecovered = false
+	}
+	// A worker whose proxy URLs carry a stale credential (the token changed
+	// under it) would be refused by the proxy: replace it. A recovered worker
+	// has no recorded token yet, so it is not removed here.
+	if tc.workerID != "" && tc.workerProxyToken != "" && tc.workerProxyToken != tc.proxyToken {
 		if err := b.removeContainer(ctx, tc.workerID); err != nil {
 			return nil, err
 		}
@@ -1427,6 +1486,18 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		}
 		if len(b.cfg.Upstreams) > 0 {
 			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_UPSTREAMS="+strings.Join(b.cfg.Upstreams, ","))
+		}
+		if b.cfg.EgressMaxBytes > 0 {
+			proxyEnv = append(proxyEnv, fmt.Sprintf("ARTEX_EGRESS_MAX_BYTES=%d", b.cfg.EgressMaxBytes))
+		}
+		if b.cfg.EgressMaxConns > 0 {
+			proxyEnv = append(proxyEnv, fmt.Sprintf("ARTEX_EGRESS_MAX_CONNS=%d", b.cfg.EgressMaxConns))
+		}
+		if b.cfg.EgressAuditStrict {
+			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_AUDIT_STRICT=true")
+		}
+		if tc.proxyToken != "" {
+			proxyEnv = append(proxyEnv, "ARTEX_PROXY_TOKEN="+tc.proxyToken)
 		}
 		if b.cfg.ADBSerial != "" {
 			proxyEnv = append(proxyEnv, EnvADBSerial+"="+b.cfg.ADBSerial)
@@ -1514,6 +1585,13 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		}
 		proxyURL := fmt.Sprintf("http://%s:%d", proxyName, DefaultProxyPort)
 		socksURL := fmt.Sprintf("socks5h://%s:%d", proxyName, DefaultSocksPort)
+		// The task's proxy credential rides in the proxy URLs' userinfo: HTTP
+		// clients send it as Proxy-Authorization, SOCKS clients as the
+		// username/password method. Only this task's worker holds it.
+		if tc.proxyToken != "" {
+			proxyURL = fmt.Sprintf("http://artex:%s@%s:%d", tc.proxyToken, proxyName, DefaultProxyPort)
+			socksURL = fmt.Sprintf("socks5h://artex:%s@%s:%d", tc.proxyToken, proxyName, DefaultSocksPort)
+		}
 		owner := b.tmpfsOwner(ctx)
 		workerEnvList := []string{
 			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -1604,6 +1682,7 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 		tc.workerCapture = withCapture
 		tc.workerExtraHosts = extraHostsHash
 		tc.workerRecovered = false
+		tc.workerProxyToken = tc.proxyToken
 	}
 
 	return tc, nil

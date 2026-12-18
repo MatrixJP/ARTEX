@@ -24,6 +24,16 @@ func envInt(name string, def int) int {
 	return def
 }
 
+// envInt64 reads a positive int64 environment value, falling back to def.
+func envInt64(name string, def int64) int64 {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
 func main() {
 	taskID := strings.TrimSpace(os.Getenv("ARTEX_TASK_ID"))
 	domains := sandbox.ParseCSV(os.Getenv("ARTEX_SCOPE_DOMAINS"))
@@ -50,6 +60,22 @@ func main() {
 		log.Fatalf("[egress-proxy] invalid scope policy: %v", err)
 	}
 	policy.AuditStrict = logger.Strict()
+	// The task's proxy credential: the proxy admits only a request that
+	// presents it (HTTP Proxy-Authorization, SOCKS5 username/password). Empty
+	// keeps the credential-less behaviour.
+	policy.ProxyToken = strings.TrimSpace(os.Getenv("ARTEX_PROXY_TOKEN"))
+	if policy.ProxyToken != "" {
+		log.Printf("[egress-proxy] task=%s proxy credential required", taskID)
+	}
+	// Whole-task network budget: total bytes and connection count the task's
+	// proxy may spend. Zero (unset) is unlimited, as before.
+	policy.Quota = sandbox.EgressQuota{
+		MaxBytes: envInt64("ARTEX_EGRESS_MAX_BYTES", 0),
+		MaxConns: envInt64("ARTEX_EGRESS_MAX_CONNS", 0),
+	}
+	if policy.Quota.MaxBytes > 0 || policy.Quota.MaxConns > 0 {
+		log.Printf("[egress-proxy] task=%s egress quota max_bytes=%d max_conns=%d", taskID, policy.Quota.MaxBytes, policy.Quota.MaxConns)
+	}
 	// Ranges no scope may open, set by both backends (loopback, link-local,
 	// metadata; cluster ranges, or the Docker networks and bridge gateways).
 	for _, c := range sandbox.ParseCSV(os.Getenv("ARTEX_NEVER_CIDRS")) {

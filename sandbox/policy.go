@@ -66,7 +66,17 @@ type EgressLogEntry struct {
 	Protocol   string `json:"protocol"`
 	Decision   string `json:"decision"`
 	Bytes      int64  `json:"bytes"`
+	// DeniedBy names the block rule that denied the connection, when the
+	// decision is a deny caused by one. It lets an operator see which rule
+	// fired without re-deriving it from the scope.
+	DeniedBy string `json:"denied_by,omitempty"`
 }
+
+// ErrEgressQuota marks a connection the task's egress quota refused: the
+// destination was in scope, but the task already spent its byte or connection
+// budget. The proxy reports it as 429 / SOCKS 0x03, distinct from a scope
+// refusal, so a client does not read a spent budget as a missing approval.
+var ErrEgressQuota = errors.New("egress quota exceeded")
 
 // EgressLogger writes JSONL connection records to stdout and optionally a per-task file.
 type EgressLogger struct {
@@ -244,6 +254,71 @@ func (l *EgressLogger) Spooled() int {
 	return len(l.spool)
 }
 
+// EgressQuota is the whole-task network budget the egress proxy enforces:
+// MaxBytes caps the total bytes every connection of the task may move
+// (client-to-target plus target-to-client), MaxConns caps how many connections
+// it may open. A zero field is unlimited. The proxy refuses a connection that
+// would exceed either with ErrEgressQuota, and logs the refusal as a
+// quota_exceeded decision, so an operator can see the budget was spent rather
+// than the target denied.
+type EgressQuota struct {
+	MaxBytes int64
+	MaxConns int64
+}
+
+// quotaState holds the shared spend counters. A scope reload copies the
+// pointer, so the budget follows the task across policy refreshes.
+type quotaState struct {
+	mu    sync.Mutex
+	bytes int64
+	conns int64
+}
+
+// tryConn reserves one connection against the quota. ok is false when the
+// connection limit is already spent.
+func (q *quotaState) tryConn(max int64) bool {
+	if q == nil {
+		return true
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if max > 0 && q.conns >= max {
+		return false
+	}
+	q.conns++
+	return true
+}
+
+// addBytes records n bytes moved and reports whether the byte budget is now
+// spent. The counter keeps counting past the limit so a reader can see the
+// overshoot; a refused connection never gets here.
+func (q *quotaState) addBytes(n int64) {
+	if q == nil || n <= 0 {
+		return
+	}
+	q.mu.Lock()
+	q.bytes += n
+	q.mu.Unlock()
+}
+
+// spent returns the bytes and connections spent so far.
+func (q *quotaState) spent() (bytes, conns int64) {
+	if q == nil {
+		return 0, 0
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.bytes, q.conns
+}
+
+// QuotaSpent returns the task's spent byte and connection counters.
+func (p *EgressPolicy) QuotaSpent() (bytes, conns int64) {
+	if p == nil {
+		return 0, 0
+	}
+	return p.quota.spent()
+}
+
 // EgressPolicy enforces per-task domain/CIDR allowlists with DNS pinning.
 
 // egressScopeHint makes sandbox egress denials non-silent regarding target-gate approvals.
@@ -262,6 +337,19 @@ type EgressPolicy struct {
 	// line it could not take), so a strict audited task does not run on a
 	// window the file does not cover. Off by default (best-effort logging).
 	AuditStrict bool
+	// ProxyToken, when set, is the task's proxy credential: the worker's
+	// proxy URLs carry it as userinfo, and the proxy admits a request only
+	// when it presents the same token (HTTP Proxy-Authorization, SOCKS5
+	// username/password). It stops another task on a shared or broad network
+	// from borrowing this task's proxy attribution. Empty keeps the
+	// credential-less behaviour. The runner generates one per task.
+	ProxyToken string
+	// Quota is the task's whole-task network budget: the total bytes its
+	// connections may move and the number of connections it may open. A zero
+	// field is unlimited. The counters live behind a pointer so a scope reload
+	// (current) keeps spending the same budget instead of resetting it.
+	Quota EgressQuota
+	quota *quotaState
 	// Never lists prefixes denied even when a scope CIDR covers them (the
 	// Kubernetes backend passes cluster and metadata ranges here).
 	Never []netip.Prefix
@@ -338,6 +426,7 @@ func NewEgressPolicy(taskID string, domains, cidrs []string, logger *EgressLogge
 	p := &EgressPolicy{
 		TaskID: taskID,
 		Logger: logger,
+		quota:  &quotaState{},
 	}
 	if len(domains) > 0 {
 		p.Domains = make([]string, 0, len(domains))
@@ -667,7 +756,47 @@ func (p *EgressPolicy) current(ctx context.Context) (*EgressPolicy, error) {
 	if p.Logger != nil {
 		current.Logger = p.Logger
 	}
+	if current.ProxyToken == "" {
+		current.ProxyToken = p.ProxyToken
+	}
+	// The quota budget follows the task across reloads: the refreshed policy
+	// carries no spend of its own, so keep the shared counters and the limits.
+	current.quota = p.quota
+	if current.Quota == (EgressQuota{}) {
+		current.Quota = p.Quota
+	}
 	return &current, nil
+}
+
+// ReserveConn admits one connection against the task's egress quota. It
+// returns ErrEgressQuota (and logs a quota_exceeded decision) when the byte
+// budget is already spent or the connection limit is reached; a nil quota
+// admits everything. Call it after the scope check and before dialling.
+func (p *EgressPolicy) ReserveConn(host string, port int, protocol string) error {
+	if p == nil || p.quota == nil {
+		return nil
+	}
+	if p.Quota.MaxBytes > 0 {
+		if b, _ := p.quota.spent(); b >= p.Quota.MaxBytes {
+			p.logDecision(host, port, "", protocol, "quota_exceeded", 0)
+			return fmt.Errorf("%w: task byte budget %d spent", ErrEgressQuota, p.Quota.MaxBytes)
+		}
+	}
+	if !p.quota.tryConn(p.Quota.MaxConns) {
+		p.logDecision(host, port, "", protocol, "quota_exceeded", 0)
+		return fmt.Errorf("%w: task connection limit %d reached", ErrEgressQuota, p.Quota.MaxConns)
+	}
+	return nil
+}
+
+// ChargeBytes records n bytes a connection moved against the task's byte
+// budget. The counter keeps counting past the limit so the overshoot stays
+// visible; only new connections are refused.
+func (p *EgressPolicy) ChargeBytes(n int64) {
+	if p == nil {
+		return
+	}
+	p.quota.addBytes(n)
 }
 
 func (p *EgressPolicy) inNever(addr netip.Addr) bool {
@@ -944,10 +1073,25 @@ func (p *EgressPolicy) Check(ctx context.Context, host string, port int, protoco
 		if errors.Is(err, ErrEgressDNS) {
 			decision = EgressDecisionResolveFailed
 		}
-		p.logDecision(host, port, ipStr, protocol, decision, 0)
+		p.logDecision(host, port, ipStr, protocol, decision, 0, p.denyRuleFor(host))
 		return addr, err
 	}
 	return addr, nil
+}
+
+// denyRuleFor names the block rule that denied a host, for the audit log's
+// denied_by field. It re-checks only the cheap host-layer rules (no DNS), so a
+// scope refusal (no matching rule) returns "".
+func (p *EgressPolicy) denyRuleFor(host string) string {
+	if r, hit := p.deniedDomain(host); hit {
+		return denyReason(r)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if r, hit := p.deniedAddr(addr); hit {
+			return denyReason(r)
+		}
+	}
+	return ""
 }
 
 // checkTarget adds the SOCKS5-only exact ADB endpoint allowance in front of
@@ -1016,18 +1160,23 @@ func (p *EgressPolicy) dialPinnedAddr(ctx context.Context, host string, port int
 	return conn, nil
 }
 
-func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64) {
-	if p.Logger != nil {
-		p.Logger.Log(EgressLogEntry{
-			TaskID:     p.TaskID,
-			Host:       host,
-			Port:       port,
-			ResolvedIP: ip,
-			Protocol:   protocol,
-			Decision:   decision,
-			Bytes:      n,
-		})
+func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64, deniedBy ...string) {
+	if p.Logger == nil {
+		return
 	}
+	e := EgressLogEntry{
+		TaskID:     p.TaskID,
+		Host:       host,
+		Port:       port,
+		ResolvedIP: ip,
+		Protocol:   protocol,
+		Decision:   decision,
+		Bytes:      n,
+	}
+	if len(deniedBy) > 0 {
+		e.DeniedBy = deniedBy[0]
+	}
+	p.Logger.Log(e)
 }
 
 // AuditLost returns how many audit lines the task's egress log could not take.

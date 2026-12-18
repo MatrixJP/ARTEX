@@ -140,6 +140,15 @@ func envInt(k string) int {
 	return n
 }
 
+// envInt64 reads a positive int64 env var, 0 when unset or invalid.
+func envInt64(k string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(k)), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
 // buildBackend selects the container backend from ARTEX_RUNNER_BACKEND
 // ("docker", the default, or "kubernetes").
 func buildBackend() (sandbox.Backend, error) {
@@ -187,6 +196,9 @@ func buildBackend() (sandbox.Backend, error) {
 			TaskNetPrefix:     envOr(sandbox.EnvTaskNetPrefix, sandbox.DefaultTaskNetPrefix),
 			EgressNet:         envOr(sandbox.EnvEgressNet, sandbox.DefaultEgressNet),
 			Upstreams:         sandbox.ParseUpstreamHops(os.Getenv("ARTEX_EGRESS_UPSTREAMS")),
+			EgressMaxBytes:    envInt64("ARTEX_EGRESS_MAX_BYTES"),
+			EgressMaxConns:    envInt64("ARTEX_EGRESS_MAX_CONNS"),
+			EgressAuditStrict: envBool("ARTEX_EGRESS_AUDIT_STRICT"),
 			TaskDNS:           parseDNSList(os.Getenv("ARTEX_TASK_DNS")),
 			TaskExtraHosts:    parseExtraHosts(os.Getenv("ARTEX_TASK_EXTRA_HOSTS"), captureUpstream),
 			WorkerKVM:         envBool("ARTEX_WORKER_KVM"),

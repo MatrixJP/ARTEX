@@ -1524,6 +1524,15 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
           ) : (
             <span>{t("The per-task audit file is not being written yet.")}</span>
           )}
+          {view?.audit_written && view.audit_first ? (
+            <span className="block">
+              {t("Audit covers {first} → {last} ({lines} records).", {
+                first: formatShortDateTime(view.audit_first),
+                last: formatShortDateTime(view.audit_last),
+                lines: view.audit_lines,
+              })}
+            </span>
+          ) : null}
         </div>
 
         {recent.length > 0 ? (
