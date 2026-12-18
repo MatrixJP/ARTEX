@@ -83,7 +83,15 @@ type EgressLogger struct {
 	first  string
 	last   string
 	written int64
+	// spool holds lines the file could not take, newest last, up to spoolMax.
+	// A later Log flushes the spool first, so a transient write failure does
+	// not lose evidence; a line that cannot be spooled (full) is counted lost.
+	spool [][]byte
 }
+
+// spoolMax is how many audit lines the spool holds before a further failure is
+// a loss. It bounds the memory a stalled file can cost a task.
+const spoolMax = 4096
 
 // NewEgressLogger creates a logger writing to stdout (or w) and optionally logPath.
 func NewEgressLogger(taskID, logPath string, stdout io.Writer) *EgressLogger {
@@ -184,7 +192,14 @@ func (l *EgressLogger) Log(e EgressLogEntry) error {
 		_, _ = l.stdout.Write(raw)
 	}
 	if l.file != nil {
+		// Flush anything a previous failure spooled before this line, so the
+		// file stays in order and a transient failure does not lose evidence.
+		l.flushSpoolLocked()
 		if _, err := l.file.Write(raw); err != nil {
+			if len(l.spool) < spoolMax {
+				l.spool = append(l.spool, raw)
+				return nil
+			}
 			l.lost++
 			if l.strict {
 				return err
@@ -198,6 +213,35 @@ func (l *EgressLogger) Log(e EgressLogEntry) error {
 		l.written++
 	}
 	return nil
+}
+
+// flushSpoolLocked writes the spooled lines to the file, keeping the ones it
+// cannot take at the head of the spool and counting them in lost. The caller
+// holds l.mu.
+func (l *EgressLogger) flushSpoolLocked() {
+	if l.file == nil || len(l.spool) == 0 {
+		return
+	}
+	kept := l.spool[:0]
+	for _, line := range l.spool {
+		if _, err := l.file.Write(line); err != nil {
+			l.lost++
+			kept = append(kept, line)
+			continue
+		}
+		l.written++
+	}
+	l.spool = kept
+}
+
+// Spooled returns how many audit lines are waiting in the spool for the file.
+func (l *EgressLogger) Spooled() int {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.spool)
 }
 
 // EgressPolicy enforces per-task domain/CIDR allowlists with DNS pinning.
@@ -997,9 +1041,13 @@ func (p *EgressPolicy) AuditLost() int64 {
 }
 
 // AuditBehind reports whether a strict audited policy must refuse new work:
-// AuditStrict is on and the log has at least one line it could not take.
+// AuditStrict is on and the log has at least one line it could not take or is
+// still holding in the spool, so the file does not yet cover the task's window.
 func (p *EgressPolicy) AuditBehind() bool {
-	return p != nil && p.AuditStrict && p.AuditLost() > 0
+	if p == nil || !p.AuditStrict {
+		return false
+	}
+	return p.AuditLost() > 0 || p.Logger.Spooled() > 0
 }
 
 // AuditCoverage returns the first and last timestamp the task's egress log

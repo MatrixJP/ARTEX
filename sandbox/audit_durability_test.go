@@ -3,7 +3,6 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +51,7 @@ func TestEgressLoggerStrictAndCoverage(t *testing.T) {
 		t.Fatalf("coverage advanced with no file: n = %d", n)
 	}
 
-	// Reopen a file that rejects writes, so a strict write fails and counts.
+	// Reopen a file that rejects writes, so a strict write fails and spools.
 	bad := filepath.Join(dir, "bad")
 	_ = os.WriteFile(bad, nil, 0o644)
 	l.mu.Lock()
@@ -66,13 +65,91 @@ func TestEgressLoggerStrictAndCoverage(t *testing.T) {
 	l.mu.Lock()
 	_ = bf.Close()
 	l.mu.Unlock()
-	if err := l.Log(EgressLogEntry{Host: "c.example", Port: 443, Decision: "allow"}); err == nil {
-		t.Fatalf("strict log to a closed file: want an error")
-	} else if !errors.Is(err, os.ErrClosed) && err.Error() == "" {
-		t.Fatalf("strict log error = %v", err)
+	// A failed line is spooled, not lost, while the spool has room; strict
+	// reports no error until the spool is full.
+	if err := l.Log(EgressLogEntry{Host: "c.example", Port: 443, Decision: "allow"}); err != nil {
+		t.Fatalf("strict log to a closed file: %v", err)
 	}
-	if l.Lost() != 1 {
-		t.Fatalf("lost = %d, want 1", l.Lost())
+	if l.Spooled() != 1 {
+		t.Fatalf("spooled = %d, want 1", l.Spooled())
+	}
+	if l.Lost() != 0 {
+		t.Fatalf("lost = %d, want 0 while the spool holds the line", l.Lost())
+	}
+
+	// Fill the spool: the next failed line is a loss and strict reports it.
+	// The flush at the head of Log also fails on the closed file and counts
+	// each spooled line, so lost grows by spoolMax plus the new line.
+	l.mu.Lock()
+	for i := 0; i < spoolMax; i++ {
+		l.spool = append(l.spool, []byte("x\n"))
+	}
+	l.mu.Unlock()
+	if err := l.Log(EgressLogEntry{Host: "d.example", Port: 443, Decision: "allow"}); err == nil {
+		t.Fatalf("strict log with a full spool: want an error")
+	}
+	if l.Lost() != int64(spoolMax)+2 {
+		t.Fatalf("lost = %d, want %d once the spool is full", l.Lost(), spoolMax+2)
+	}
+}
+
+// A line a transient failure spooled is flushed to the file on a later Log.
+func TestEgressLoggerSpoolFlush(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "egress.jsonl")
+	var stdout bytes.Buffer
+	l := NewEgressLogger("spool-1", logFile, &stdout)
+	defer l.Close()
+
+	// Force the first write to fail by closing the file, then reopen it.
+	l.mu.Lock()
+	f := l.file
+	l.mu.Unlock()
+	_ = f.Close()
+	l.mu.Lock()
+	l.file = nil
+	l.mu.Unlock()
+
+	// No file: the line is dropped (not spooled, there is no file to spool to).
+	if err := l.Log(EgressLogEntry{Host: "a.example", Port: 443, Decision: "allow"}); err != nil {
+		t.Fatalf("log with no file: %v", err)
+	}
+
+	// Reopen the file and spool a line by writing to a closed descriptor.
+	l.mu.Lock()
+	f2, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.file = f2
+	_ = f2.Close()
+	l.mu.Unlock()
+	if err := l.Log(EgressLogEntry{Host: "b.example", Port: 443, Decision: "allow"}); err != nil {
+		t.Fatalf("log to closed file: %v", err)
+	}
+	if l.Spooled() != 1 {
+		t.Fatalf("spooled = %d, want 1", l.Spooled())
+	}
+
+	// Reopen for real and log again: the spooled line flushes first.
+	l.mu.Lock()
+	f3, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.file = f3
+	l.mu.Unlock()
+	if err := l.Log(EgressLogEntry{Host: "c.example", Port: 443, Decision: "allow"}); err != nil {
+		t.Fatalf("log after reopen: %v", err)
+	}
+	if l.Spooled() != 0 {
+		t.Fatalf("spooled = %d, want 0 after flush", l.Spooled())
+	}
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("b.example")) || !bytes.Contains(data, []byte("c.example")) {
+		t.Fatalf("file missing spooled or new line: %s", data)
 	}
 }
 
