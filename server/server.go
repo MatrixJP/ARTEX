@@ -5032,6 +5032,7 @@ type taskChatTurn struct {
 var (
 	errTaskChatDeleting = errors.New("task is being deleted; cannot send a new message")
 	errTaskChatBusy     = errors.New("the main agent is still processing the previous message, please wait")
+	errTaskChatSettling = errors.New("task is settling; its final round is running, send the message again once it has settled")
 )
 
 // startTaskChat admits one turn for t's main agent. With an LLM it starts the
@@ -5055,6 +5056,13 @@ func (s *Server) startTaskChat(t *Task, turn taskChatTurn) (mode, reply string, 
 	if s.chatBusy[t.ID] {
 		s.chatMu.Unlock()
 		return "", "", errTaskChatBusy
+	}
+	// A settling task is in its final drain/planner round: an operator message
+	// sent now would be admitted into a run that is already ending, so refuse
+	// it cleanly instead of dropping it. The operator retries once settled.
+	if s.engine.isSettling(t.ID) {
+		s.chatMu.Unlock()
+		return "", "", errTaskChatSettling
 	}
 	ctx, cancel := context.WithCancelCause(s.ctx)
 	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: turn.Message})

@@ -94,7 +94,7 @@ func (s *Server) sendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "A terminal task cannot receive Worker messages")
 		return
 	case s.engine.isSettling(t.ID):
-		writeErr(w, http.StatusConflict, "Task is settling; cannot send a message to the Worker")
+		writeErr(w, http.StatusConflict, "Task is settling; its final round is running, send the message again once it has settled")
 		return
 	}
 
