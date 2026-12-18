@@ -2022,6 +2022,10 @@ type createTaskReq struct {
 	// Credentials: test accounts declared at creation (#3). An empty password means
 	// "agent generates": the agent registers that account and records it back.
 	Credentials []taskCredentialReq `json:"credentials,omitempty"`
+	// NoiseProfile overrides the global noise profile for this task (#7):
+	// "off", "quiet", "balanced" or "aggressive". Omitted/empty = follow the
+	// global profile.
+	NoiseProfile string `json:"noise_profile,omitempty"`
 }
 
 type taskCredentialReq struct {
@@ -2029,6 +2033,20 @@ type taskCredentialReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Note     string `json:"note"`
+}
+
+// normalizeTaskNoiseProfile validates a per-task noise profile name (#7).
+// Empty is allowed and means "follow the global profile". Any other value must
+// name one of the known profiles (off, quiet, balanced, aggressive, any case).
+func normalizeTaskNoiseProfile(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return "", nil
+	}
+	if _, ok := egress.ProfileByName(name); !ok {
+		return "", fmt.Errorf("noise_profile must be off, quiet, balanced or aggressive")
+	}
+	return name, nil
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -2088,6 +2106,11 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	noiseProfile, err := normalizeTaskNoiseProfile(req.NoiseProfile)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
@@ -2101,6 +2124,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		TargetGate:          req.TargetGate,
 		Turbo:               req.Turbo == nil || *req.Turbo,
 		TurboChangedBy:      s.approver(r), TurboClientIP: clientIP(r, s.trustedProxies),
+		NoiseProfile:        noiseProfile,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {

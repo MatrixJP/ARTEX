@@ -48,6 +48,7 @@ export interface Task {
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
   target_gate?: boolean; // target approval gate (opt-in; defaults on for scoped tasks); off = no network-target approval and no target rule enforcement
   turbo?: boolean; // Turbo mode (on by default): the platform accepts this task's approvals automatically; block rules and network controls still apply
+  noise_profile?: NoiseProfileName | ""; // per-task noise profile override; absent/empty = follow the global profile
 }
 
 // TaskPlanning is the planner_progress row of GET /tasks/{id}.

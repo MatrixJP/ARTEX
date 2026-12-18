@@ -461,21 +461,23 @@ func cachePrefixEnabled() bool {
 // workerSystemParts splits workerSystem at the first per-intent volatile
 // segment (workerArtifactSpec(runDir)) without reordering any text:
 //   - staticPart  = body + untrustedContentTail + workerTrafficBlock
-//   - dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock
+//   - dynamicHead = workerArtifactSpec(runDir) + noise profile block
 //
 // Custom DB prompts that reference {{.Now}} remain volatile inside staticPart.
-func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
+// The noise block resolves through ctx so a per-task profile (#7) shows in the
+// task's own prompts; a ctx without a task scope keeps the process profile.
+func workerSystemParts(ctx context.Context, proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
 	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "")
-	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock()
+	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlockFor(ctx)
 	return staticPart, dynamicHead
 }
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
-	staticPart, dynamicHead := workerSystemParts(proxyAddr, caCert, dataDir, runDir)
+	staticPart, dynamicHead := workerSystemParts(context.Background(), proxyAddr, caCert, dataDir, runDir)
 	return staticPart + dynamicHead
 }
 
@@ -741,7 +743,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			overview += brief
 		}
 	}
-	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	staticPart, dynamicTail := workerSystemParts(ctx, w.proxyAddr, w.proxyCACert, w.workDir, runDir)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution

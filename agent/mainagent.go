@@ -108,6 +108,15 @@ func mainAgentSystem(goal, dataDir, _ string) string {
 	return body + untrustedContentTail(body)
 }
 
+// mainAgentSystemFor resolves the main agent's system prompt for one task: the
+// body plus the noise block of the task's own profile when it has one (#7),
+// else the process profile. The main agent carries no noise block by default
+// (its tools are orchestration-only), but a task-scoped chat turn still gets
+// the guidance so its WebFetch/Bash pacing matches the task's profile.
+func mainAgentSystemFor(ctx context.Context, goal, dataDir, workDir string) string {
+	return mainAgentSystem(goal, dataDir, workDir) + noiseProfileBlockFor(ctx)
+}
+
 // Chat handles one human message and returns the assistant reply. emit, if
 // non-nil, receives each execution step (thinking / tool_use / tool_result /
 // text / result) so the main-agent session shows its work — exactly like the
@@ -138,7 +147,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// the main run directory <workDir>/tasks/<taskID>/main, created up front.
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
-	system, boundary := deferredSystem(mainAgentSystem(goal, m.workDir, mainDir), def)
+	system, boundary := deferredSystem(mainAgentSystemFor(ctx, goal, m.workDir, mainDir), def)
 	opts := agentcore.Options{
 		Provider:        m.prov,
 		SystemPrompt:    system,

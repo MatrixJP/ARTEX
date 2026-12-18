@@ -70,7 +70,7 @@ func TestAssembleWorkerSystemFlagOffAndOnByteExact(t *testing.T) {
 				FindingGuidance: tc.guidance,
 			}
 			buildTail := func(runDir, intentSummary, assetDomain string) (string, string) {
-				staticPart, dynamicTail := workerSystemParts("127.0.0.1:8788", tc.caCert, "/data", runDir)
+				staticPart, dynamicTail := workerSystemParts(context.Background(), "127.0.0.1:8788", tc.caCert, "/data", runDir)
 				dynamicTail += "\n\n## Prior evidence\n- lesson A"
 				dynamicTail += "\n\n[Constraints]\n- do not touch prod"
 				dynamicTail += renderIntentTask(&db.Node{ID: 7, Payload: json.RawMessage(`{"summary":"` + intentSummary + `"}`)})

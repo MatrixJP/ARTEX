@@ -71,6 +71,7 @@ type TaskDTO struct {
 	PlanQuietMode       bool               `json:"plan_quiet_mode"` // planner quiet-mode switch (#86), editable mid-run
 	TargetGate          bool               `json:"target_gate"`     // approval gate for asset targets, opt-in, editable mid-run
 	Turbo               bool               `json:"turbo"`           // Turbo mode: approval requests of the task are accepted automatically; off by default, editable mid-run
+	NoiseProfile        string             `json:"noise_profile,omitempty"` // per-task noise profile override (#7); empty = follow the global profile
 	// Planner recovery state; task detail only, absent without a planner_progress row.
 	Planning *PlanningDTO `json:"planning,omitempty"`
 }
@@ -182,6 +183,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		PlanQuietMode:       t.PlanQuietMode,
 		TargetGate:          t.targetGate.Load(),
 		Turbo:               t.turbo.Load(),
+		NoiseProfile:        t.NoiseProfile,
 	}
 }
 

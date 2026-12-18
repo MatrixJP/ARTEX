@@ -3201,6 +3201,7 @@ function CreateTaskSheet({
     interceptRules,
     targetGateMode,
     turbo,
+    noiseProfile,
     credentials,
   } = form;
   const { profiles, companies } = state.options;
@@ -3280,6 +3281,7 @@ function CreateTaskSheet({
         coverageProfile: taskMode === "coverage" ? coverageProfile : undefined,
         targetGate: targetGateMode === "auto" ? undefined : targetGateMode === "on",
         turbo, // always sent explicitly because the server defaults omitted turbo to true
+        noiseProfile: noiseProfile || undefined, // "" = follow the global profile
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
@@ -3716,6 +3718,54 @@ function CreateTaskSheet({
                   <p id="task-turbo-note" className="text-muted-foreground text-xs">
                     {t(
                       "Off by default. While on, approval requests of this task are accepted automatically and recorded as Turbo decisions instead of waiting for an operator. Block rules, the target gate, sandbox egress and other network controls still apply. Approvals of persistent changes (custom tools, MCP servers, skills) and of commands a deny rule may match still wait for an operator. Editable mid-run from the task overview.",
+                    )}
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="task-noise">{t("Noise profile")}</Label>
+                  <NativeSelect
+                    id="task-noise"
+                    value={noiseProfile}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "formFieldChanged",
+                        patch: { noiseProfile: e.target.value as "" | "off" | "quiet" | "balanced" | "aggressive" },
+                      })
+                    }
+                  >
+                    <NativeSelectOption value="">{t("Follow global")}</NativeSelectOption>
+                    <NativeSelectOption value="off">{t("Off")}</NativeSelectOption>
+                    <NativeSelectOption value="quiet">{t("Quiet")}</NativeSelectOption>
+                    <NativeSelectOption value="balanced">{t("Balanced")}</NativeSelectOption>
+                    <NativeSelectOption value="aggressive">{t("Aggressive")}</NativeSelectOption>
+                  </NativeSelect>
+                  <p className="text-muted-foreground text-xs">
+                    {t(
+                      "Overrides the global noise profile for this task's egress pacing and scanner guidance. Editable mid-run from the task overview.",
+                    )}
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="task-noise">{t("Noise profile")}</Label>
+                  <NativeSelect
+                    id="task-noise"
+                    value={noiseProfile}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "formFieldChanged",
+                        patch: { noiseProfile: e.target.value as "" | "off" | "quiet" | "balanced" | "aggressive" },
+                      })
+                    }
+                  >
+                    <NativeSelectOption value="">{t("Follow global")}</NativeSelectOption>
+                    <NativeSelectOption value="off">{t("Off")}</NativeSelectOption>
+                    <NativeSelectOption value="quiet">{t("Quiet")}</NativeSelectOption>
+                    <NativeSelectOption value="balanced">{t("Balanced")}</NativeSelectOption>
+                    <NativeSelectOption value="aggressive">{t("Aggressive")}</NativeSelectOption>
+                  </NativeSelect>
+                  <p className="text-muted-foreground text-xs">
+                    {t(
+                      "Overrides the global noise profile for this task's egress pacing and scanner guidance. Editable mid-run from the task overview.",
                     )}
                   </p>
                 </div>

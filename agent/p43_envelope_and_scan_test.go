@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,7 @@ func TestDataEnvelopeFramesFourHardenedSurfaces(t *testing.T) {
 			"description": hostileDesc,
 		}}
 
-		staticPart, dynamicTail := workerSystemParts("", "", "/data", "/data/tasks/1/i1")
+		staticPart, dynamicTail := workerSystemParts(context.Background(), "", "", "/data", "/data/tasks/1/i1")
 		sys, _ := assembleWorkerSystem(staticPart, dynamicTail, DeferredInfo{}, false)
 		sysJoined := strings.Join(sys, "\n\n")
 		if strings.Contains(sysJoined, "HOSTILE_PAGE_TITLE_DIRECTIVE") || strings.Contains(sysJoined, "HOSTILE_DESCRIPTION_DIRECTIVE") {

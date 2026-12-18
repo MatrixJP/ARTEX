@@ -76,6 +76,11 @@ type Task struct {
 	TaskMode             string                 `json:"task_mode"`              // "goal" (default) or "coverage" (Active-SLAM frontier)
 	CoverageProfile      string                 `json:"coverage_profile,omitempty"`
 	CoverageRiskClasses  []string               `json:"coverage_risk_classes,omitempty"`
+	// NoiseProfile overrides the global noise profile for this task (#7):
+	// "off", "quiet", "balanced" or "aggressive". "" = follow the global
+	// profile. The per-task governor is registered in the egress package from
+	// this value at load and at every change.
+	NoiseProfile string `json:"noise_profile,omitempty"`
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
 	Store                *pgdb.ExplorationStore `json:"-"`
@@ -1258,7 +1263,24 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 	}
 	t.targetGate.Store(pt.TargetGate)
 	t.turbo.Store(pt.Turbo)
+	t.NoiseProfile = pt.NoiseProfile
+	// A task with its own noise profile paces on its own governor (#7); an
+	// empty profile leaves the task on the process governor.
+	egress.RegisterTaskProfile(t.ID, taskNoiseProfile(pt.NoiseProfile))
 	return t
+}
+
+// taskNoiseProfile resolves a stored per-task noise profile name into an
+// egress profile. An unknown or empty name is off, which RegisterTaskProfile
+// reads as "no per-task governor".
+func taskNoiseProfile(name string) egress.Profile {
+	if name == "" {
+		return egress.Profile{}
+	}
+	if p, ok := egress.ProfileByName(name); ok {
+		return p
+	}
+	return egress.Profile{}
 }
 
 func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
@@ -1344,6 +1366,11 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// Turbo: the committed flag is what a decision is checked against, so a
 	// switch off holds from the commit above even before this store.
 	task.turbo.Store(updated.Turbo)
+	// Per-task noise profile (#7): republish the task's governor so the next
+	// paced request and the next prompt build follow the new profile. An empty
+	// profile removes the per-task governor (back on the process profile).
+	task.NoiseProfile = updated.NoiseProfile
+	egress.RegisterTaskProfile(task.ID, taskNoiseProfile(updated.NoiseProfile))
 	wasTargetGateEnabled := task.targetGate.Load()
 	task.targetGate.Store(updated.TargetGate)
 	if wasTargetGateEnabled && !updated.TargetGate {

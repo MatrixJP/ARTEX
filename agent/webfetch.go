@@ -55,8 +55,9 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 }
 
 // egressGovernor resolves the governor of a WebFetch call, once per call so a
-// changed noise profile applies to the next call; a test may pin it.
-var egressGovernor = egress.Current
+// changed noise profile applies to the next call; a test may pin it. It takes
+// the call context so a per-task profile (#7) paces the task's own calls.
+var egressGovernor = func(ctx context.Context) *egress.Governor { return egress.For(ctx) }
 
 // governedFetch runs each WebFetch call as one send under the egress governor
 // (off by default; then the call runs unchanged). Under a noise profile it
@@ -80,7 +81,7 @@ func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *acto
 	if err != nil || u.Host == "" {
 		return f.CoreTool.Call(ctx, input, tc) // the tool reports the bad URL
 	}
-	return egress.Do(egressGovernor(), ctx, u, func() (actool.Result, error) {
+	return egress.Do(egressGovernor(ctx), ctx, u, func() (actool.Result, error) {
 		return f.CoreTool.Call(ctx, input, tc)
 	})
 }
