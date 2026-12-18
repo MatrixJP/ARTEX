@@ -321,3 +321,103 @@ func TestResumedTaskSettlesAtCreditedDeadline(t *testing.T) {
 		t.Fatalf("settled at %d, before the credited deadline %d", now, credited.Unix())
 	}
 }
+
+// A queued task must not burn its timeout budget: the deadline coordinator
+// skips it while it waits for a concurrency slot, and the admission that
+// dequeues it credits the queued interval back onto deadline_at — the same
+// freeze the user pause gets (#4).
+func TestQueuedTaskFreezesDeadline(t *testing.T) {
+	s, _, _ := trafficEvidenceServer(t)
+	m, pg := s.m, s.m.pg
+	task, err := m.CreateTask("queued deadline", "verify the queue freezes the budget", nil, 600, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := strconv.ParseInt(task.ID, 10, 64)
+	t.Cleanup(func() { _ = pg.DeleteTask(id) })
+	if _, err := m.StampTaskFirstRun(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Exec(`UPDATE tasks SET status='running' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) { state.Status = "running" })
+
+	// Park the task in the queue with a deadline 2s away.
+	if err := m.EnqueueTask(task.ID, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	var orig time.Time
+	if err := pg.QueryRow(`UPDATE tasks SET deadline_at=now()+interval '2 seconds' WHERE id=$1 RETURNING deadline_at`, id).Scan(&orig); err != nil {
+		t.Fatal(err)
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) { state.DeadlineAt = orig.Unix() })
+
+	// The coordinator must not settle a queued task even past its deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	s.engine.deadlineCoordinator(ctx, task)
+	if s.engine.isSettling(task.ID) {
+		t.Fatal("queued task entered the settle sequence")
+	}
+	if status := taskDBStatus(t, s, id); isTerminalStatus(status) {
+		t.Fatalf("queued task settled to %q", status)
+	}
+
+	// Dequeuing credits the queued interval onto the deadline.
+	time.Sleep(1100 * time.Millisecond)
+	if err := m.ApplyTaskAdmission(task.ID, "running", "running", false, "resume", false); err != nil {
+		t.Fatal(err)
+	}
+	var credited time.Time
+	if err := pg.QueryRow(`SELECT deadline_at FROM tasks WHERE id=$1`, id).Scan(&credited); err != nil {
+		t.Fatal(err)
+	}
+	if shifted := credited.Sub(orig); shifted < 900*time.Millisecond {
+		t.Fatalf("dequeue should credit the queued interval onto the deadline, got shift=%v", shifted)
+	}
+	if got := task.lifecycleSnapshot().DeadlineAt; got != credited.Unix() {
+		t.Fatalf("live handle deadline = %d, want the credited %d", got, credited.Unix())
+	}
+}
+
+// Pausing a task that is already queued credits the queued interval too: the
+// task never ran while it waited, so neither the queue wait nor the pause may
+// consume the budget (#4).
+func TestPauseWhileQueuedCreditsQueuedInterval(t *testing.T) {
+	s, _, _ := trafficEvidenceServer(t)
+	m, pg := s.m, s.m.pg
+	task, err := m.CreateTask("queued pause", "verify pause credits the queued interval", nil, 600, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := strconv.ParseInt(task.ID, 10, 64)
+	t.Cleanup(func() { _ = pg.DeleteTask(id) })
+	if _, err := m.StampTaskFirstRun(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Exec(`UPDATE tasks SET status='running' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) { state.Status = "running" })
+	if err := m.EnqueueTask(task.ID, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	var orig time.Time
+	if err := pg.QueryRow(`UPDATE tasks SET deadline_at=now()+interval '1 hour' WHERE id=$1 RETURNING deadline_at`, id).Scan(&orig); err != nil {
+		t.Fatal(err)
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) { state.DeadlineAt = orig.Unix() })
+
+	time.Sleep(1100 * time.Millisecond)
+	if err := m.ApplyTaskPause(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	var after time.Time
+	if err := pg.QueryRow(`SELECT deadline_at FROM tasks WHERE id=$1`, id).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if shifted := after.Sub(orig); shifted < 900*time.Millisecond {
+		t.Fatalf("pausing a queued task should credit the queued interval, got shift=%v", shifted)
+	}
+}

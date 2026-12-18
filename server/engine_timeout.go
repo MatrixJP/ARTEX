@@ -242,9 +242,11 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 		if snap.TimeoutSeconds <= 0 {
 			return // the time limit was removed; nothing left to settle
 		}
-		// User pause only (lifecycle flag): Engine.IsPaused also covers the
-		// queue-admission and delete barriers, which do not freeze the budget.
-		if snap.Paused {
+		// User pause and the concurrency queue (lifecycle flags) freeze the
+		// budget: a parked task runs nothing, so its deadline must not pass
+		// while it waits. Engine.IsPaused also covers the queue-admission and
+		// delete barriers, which do not freeze the budget.
+		if snap.Paused || snap.Queued {
 			if sleepCtx(ctx, deadlinePollInterval) {
 				return
 			}
@@ -293,7 +295,7 @@ func (e *Engine) tryBeginDeadlineSettle(t *Task) (start bool, retry bool) {
 		e.deadline.Delete(t.ID)
 		return false, false
 	}
-	if snap.Paused {
+	if snap.Paused || snap.Queued {
 		return false, true
 	}
 	dl := e.taskDeadlineLocked(t)
