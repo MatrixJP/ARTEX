@@ -37,11 +37,19 @@ func main() {
 
 	logger := sandbox.NewEgressLogger(taskID, logPath, os.Stdout)
 	defer logger.Close()
+	// Strict audit durability: a line the task's egress.jsonl cannot take is
+	// reported and counted, and the proxy then refuses new work while the file
+	// is behind, instead of letting the task run on an uncovered window.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("ARTEX_EGRESS_AUDIT_STRICT")), "true") {
+		logger.SetStrict(true)
+		log.Printf("[egress-proxy] task=%s strict audit durability on", taskID)
+	}
 
 	policy, err := sandbox.NewEgressPolicy(taskID, domains, cidrs, logger)
 	if err != nil {
 		log.Fatalf("[egress-proxy] invalid scope policy: %v", err)
 	}
+	policy.AuditStrict = logger.Strict()
 	// Ranges no scope may open, set by both backends (loopback, link-local,
 	// metadata; cluster ranges, or the Docker networks and bridge gateways).
 	for _, c := range sandbox.ParseCSV(os.Getenv("ARTEX_NEVER_CIDRS")) {

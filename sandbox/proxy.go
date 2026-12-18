@@ -145,6 +145,12 @@ func NewEgressProxy(policy *EgressPolicy) *EgressProxy {
 
 // ServeHTTP handles both HTTP CONNECT tunnels and plain HTTP proxy requests.
 func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A strict audited task refuses new work while its egress log is behind,
+	// so the task never runs on a window the file does not cover.
+	if p.Policy.AuditBehind() {
+		http.Error(w, "egress audit log behind; refusing new work", http.StatusServiceUnavailable)
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r)
 		return
@@ -331,6 +337,12 @@ func (p *EgressProxy) ServeSOCKS5(ctx context.Context, ln net.Listener) error {
 func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+	// A strict audited task refuses new work while its egress log is behind.
+	if p.Policy.AuditBehind() {
+		// SOCKS5 reply 0x01 = general failure, before any greeting is read.
+		_, _ = c.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
 	br := bufio.NewReader(c)
 
 	// 1) Greeting: VER, NMETHODS, METHODS...

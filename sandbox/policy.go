@@ -74,6 +74,15 @@ type EgressLogger struct {
 	stdout io.Writer
 	file   *os.File
 	taskID string
+	// strict makes a failed file write an error instead of a silent drop, and
+	// counts every dropped line in lost. The coverage interval (first/last
+	// timestamp and line count) is tracked in every mode so a reader can tell
+	// how much of a task's window the file actually covers.
+	strict bool
+	lost   int64
+	first  string
+	last   string
+	written int64
 }
 
 // NewEgressLogger creates a logger writing to stdout (or w) and optionally logPath.
@@ -91,6 +100,51 @@ func NewEgressLogger(taskID, logPath string, stdout io.Writer) *EgressLogger {
 	return l
 }
 
+// SetStrict turns strict audit durability on or off. In strict mode a line the
+// file cannot take is counted in lost and Log reports it, so a caller that
+// refuses work on audit loss can see the count climb. The default is off, which
+// keeps the old best-effort behaviour.
+func (l *EgressLogger) SetStrict(on bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.strict = on
+}
+
+// Lost returns how many lines the file could not take since the logger began.
+func (l *EgressLogger) Lost() int64 {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lost
+}
+
+// Strict reports whether strict audit durability is on.
+func (l *EgressLogger) Strict() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.strict
+}
+
+// Coverage returns the first and last timestamp written and the number of lines
+// accepted, so a reader can state the interval the file actually covers rather
+// than assuming it spans the whole task.
+func (l *EgressLogger) Coverage() (first, last string, n int64) {
+	if l == nil {
+		return "", "", 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.first, l.last, l.written
+}
+
 // Close closes the underlying log file if open.
 func (l *EgressLogger) Close() {
 	if l == nil {
@@ -105,9 +159,13 @@ func (l *EgressLogger) Close() {
 }
 
 // Log emits one JSONL line to both stdout and the per-task egress.jsonl file.
-func (l *EgressLogger) Log(e EgressLogEntry) {
+// In strict mode a line the file cannot take is counted in lost and reported as
+// an error; in the default best-effort mode the drop is silent. The coverage
+// interval (first/last timestamp, accepted count) advances on every line the
+// file accepts, in either mode.
+func (l *EgressLogger) Log(e EgressLogEntry) error {
 	if l == nil {
-		return
+		return nil
 	}
 	if e.TaskID == "" {
 		e.TaskID = l.taskID
@@ -117,7 +175,7 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 	}
 	raw, err := json.Marshal(e)
 	if err != nil {
-		return
+		return err
 	}
 	raw = append(raw, '\n')
 	l.mu.Lock()
@@ -126,8 +184,20 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 		_, _ = l.stdout.Write(raw)
 	}
 	if l.file != nil {
-		_, _ = l.file.Write(raw)
+		if _, err := l.file.Write(raw); err != nil {
+			l.lost++
+			if l.strict {
+				return err
+			}
+			return nil
+		}
+		if l.first == "" {
+			l.first = e.TS
+		}
+		l.last = e.TS
+		l.written++
 	}
+	return nil
 }
 
 // EgressPolicy enforces per-task domain/CIDR allowlists with DNS pinning.
@@ -144,6 +214,10 @@ type EgressPolicy struct {
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	Logger   *EgressLogger
+	// AuditStrict refuses new work while the task's egress log is behind (a
+	// line it could not take), so a strict audited task does not run on a
+	// window the file does not cover. Off by default (best-effort logging).
+	AuditStrict bool
 	// Never lists prefixes denied even when a scope CIDR covers them (the
 	// Kubernetes backend passes cluster and metadata ranges here).
 	Never []netip.Prefix
@@ -910,6 +984,31 @@ func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision
 			Bytes:      n,
 		})
 	}
+}
+
+// AuditLost returns how many audit lines the task's egress log could not take.
+// A caller running a strict audited profile refuses new work once this is
+// non-zero and growing, because the file no longer covers the task's window.
+func (p *EgressPolicy) AuditLost() int64 {
+	if p == nil || p.Logger == nil {
+		return 0
+	}
+	return p.Logger.Lost()
+}
+
+// AuditBehind reports whether a strict audited policy must refuse new work:
+// AuditStrict is on and the log has at least one line it could not take.
+func (p *EgressPolicy) AuditBehind() bool {
+	return p != nil && p.AuditStrict && p.AuditLost() > 0
+}
+
+// AuditCoverage returns the first and last timestamp the task's egress log
+// accepted and how many lines it took, the interval the file actually covers.
+func (p *EgressPolicy) AuditCoverage() (first, last string, n int64) {
+	if p == nil || p.Logger == nil {
+		return "", "", 0
+	}
+	return p.Logger.Coverage()
 }
 
 // CheckURL validates a navigation/fetch URL against the task scope allowlist.
