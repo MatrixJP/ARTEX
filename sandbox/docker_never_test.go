@@ -105,9 +105,19 @@ func TestDockerProxyNeverList(t *testing.T) {
 				"fd5e:1c2a:9b40::3", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b::a00:1"}},
 		// A private range that holds the egress network.
 		{[]string{"172.16.0.0/12"}, []string{"172.20.0.5"}, []string{"172.18.0.3", "172.17.0.1", "169.254.169.254"}},
-		// Scopes naming never-reachable addresses do not open them.
-		{[]string{"169.254.169.254", "172.18.0.3/32", "fd00:ec2::254/128", "127.0.0.0/8"}, nil,
-			[]string{"169.254.169.254", "172.18.0.3", "fd00:ec2::254", "127.0.0.1"}},
+		// Scopes naming hard-denied addresses do not open them. 172.18.0.3/32
+		// is an exact grant inside a Never range, so it opens that address.
+		{[]string{"169.254.169.254", "172.18.0.3/32", "fd00:ec2::254/128", "127.0.0.0/8"},
+			[]string{"172.18.0.3"},
+			[]string{"169.254.169.254", "fd00:ec2::254", "127.0.0.1"}},
+		// An exact /32 grant is the operator's explicit decision and opens a
+		// runtime-network Never range (task net, bridge gateway). The hard
+		// denies stay closed: 169.254.1.1 and 127.0.0.1 are default-denied,
+		// so no scope entry opens them. A bare scope IP still opens a private
+		// address as before (10.9.9.9).
+		{[]string{"172.25.0.7/32", "172.17.0.9/32", "169.254.1.1/32", "127.0.0.1/32", "10.9.9.9"},
+			[]string{"172.25.0.7", "172.17.0.9", "10.9.9.9"},
+			[]string{"169.254.1.1", "127.0.0.1", "172.25.0.8", "172.17.0.10"}},
 	} {
 		b, f := newFakeProxyDocker(t)
 		if _, err := b.Exec(ctx, "n1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000, ScopeCIDRs: c.scope}); err != nil {

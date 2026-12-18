@@ -193,6 +193,11 @@ func (p *EgressPolicy) HostInScope(host string) bool {
 		if _, hit := p.deniedAddr(addr); hit {
 			return false
 		}
+		// A protected management network is never in scope, even under an exact
+		// grant that would otherwise open a runtime-network Never range.
+		if managementnet.Contains(addr.Unmap()) {
+			return false
+		}
 		return p.ipInScopeCIDR(addr)
 	}
 	if _, hit := p.deniedDomain(host); hit {
@@ -562,6 +567,48 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 	return false
 }
 
+// exactScopeGrant reports whether a scope entry names addr exactly: a /32 (or
+// /128) scope CIDR, or a bare scope IP. An exact grant is the operator's
+// explicit decision about that one address, so it opens a runtime-network
+// Never range (a task or egress network subnet, a bridge gateway) that would
+// otherwise deny it. It never opens the hard denies: loopback, link-local,
+// unspecified, multicast, the NAT64/6to4 forms of a denied IPv4 address, and
+// the protected management networks stay closed whatever the scope says. A
+// private range is not a hard deny: a wide scope opens it today, so an exact
+// grant inside it opens the address too.
+func (p *EgressPolicy) exactScopeGrant(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() || nat64WKP.Contains(addr) {
+		return false
+	}
+	switch {
+	case addr.Is4():
+		b := addr.As4()
+		if b[0] == 0 || b[0] >= 224 { // 0.0.0.0/8 unspecified, 224.0.0.0/4 multicast, 240.0.0.0/4 reserved
+			return false
+		}
+		if b[0] == 127 { // loopback
+			return false
+		}
+		if b[0] == 169 && b[1] == 254 { // link-local
+			return false
+		}
+	case addr.Is6():
+		if !addr.IsGlobalUnicast() || addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() {
+			return false
+		}
+		if b := addr.As16(); b[0] == 0xfc || b[0] == 0xfd { // unique-local fc00::/7
+			return false
+		}
+	}
+	for _, pfx := range p.CIDRs {
+		if pfx.Bits() >= addr.BitLen() && pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 // ipInScopeCIDR reports whether a scope CIDR opens addr. A NAT64 gateway
 // connects 64:ff9b::a.b.c.d (nat64WKP) to a.b.c.d, so no scope opens such an
 // address when a.b.c.d is in Never or default-denied. RFC 6052 does not allow
@@ -570,7 +617,11 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if p.inNever(addr) {
-		return false
+		// An exact /32 (or /128) scope grant is the operator's explicit decision
+		// about that address and opens a runtime-network Never range; the hard
+		// denies (management networks, loopback, link-local, metadata, NAT64
+		// forms) stay closed.
+		return p.exactScopeGrant(addr)
 	}
 	if nat64WKP.Contains(addr) {
 		b := addr.As16()
