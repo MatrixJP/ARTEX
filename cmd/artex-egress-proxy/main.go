@@ -75,6 +75,12 @@ func main() {
 		log.Fatalf("[egress-proxy] invalid deny policy: %v", err)
 	}
 	proxy := sandbox.NewEgressProxy(policy)
+	// Upstream chain: an external exit (VPS) or a pool of hops. The policy
+	// still decides what may be reached; only the dial moves.
+	if hops := sandbox.ParseUpstreamHops(os.Getenv("ARTEX_EGRESS_UPSTREAMS")); len(hops) > 0 {
+		proxy.Upstream = &sandbox.UpstreamChain{Hops: hops}
+		log.Printf("[egress-proxy] task=%s upstream chain %v", taskID, hops)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

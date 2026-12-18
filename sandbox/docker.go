@@ -83,6 +83,12 @@ type DockerConfig struct {
 	// The worker runs as uid 10001, so it needs this supplementary group to open
 	// the device. 0 adds no group.
 	WorkerKVMGID int
+	// Upstreams is the egress chain every task proxy dials through: HTTP
+	// proxy host:port list, in order, tried per connection (round-robin
+	// start, fall-through on failure). An external VPS exit or a pool of
+	// hops. Empty dials targets directly, as before. The runner publishes
+	// it to each proxy as ARTEX_EGRESS_UPSTREAMS.
+	Upstreams []string
 }
 
 // captureRequest is the capture state one exec request asks for.
@@ -1418,6 +1424,9 @@ func (b *DockerBackend) ensureTaskStateCapture(ctx context.Context, tc *taskCont
 			"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
 			"ARTEX_NEVER_CIDRS=" + never,
 			EnvADBAllowEndpoints + "=" + FormatADBAllowEndpoints(b.cfg.ADBAllowEndpoints),
+		}
+		if len(b.cfg.Upstreams) > 0 {
+			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_UPSTREAMS="+strings.Join(b.cfg.Upstreams, ","))
 		}
 		if b.cfg.ADBSerial != "" {
 			proxyEnv = append(proxyEnv, EnvADBSerial+"="+b.cfg.ADBSerial)

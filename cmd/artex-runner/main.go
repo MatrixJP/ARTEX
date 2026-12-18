@@ -186,6 +186,7 @@ func buildBackend() (sandbox.Backend, error) {
 			HostKeysRoot:      envOr("ARTEX_HOST_KEYS_ROOT", keysRoot),
 			TaskNetPrefix:     envOr(sandbox.EnvTaskNetPrefix, sandbox.DefaultTaskNetPrefix),
 			EgressNet:         envOr(sandbox.EnvEgressNet, sandbox.DefaultEgressNet),
+			Upstreams:         sandbox.ParseUpstreamHops(os.Getenv("ARTEX_EGRESS_UPSTREAMS")),
 			TaskDNS:           parseDNSList(os.Getenv("ARTEX_TASK_DNS")),
 			TaskExtraHosts:    parseExtraHosts(os.Getenv("ARTEX_TASK_EXTRA_HOSTS"), captureUpstream),
 			WorkerKVM:         envBool("ARTEX_WORKER_KVM"),

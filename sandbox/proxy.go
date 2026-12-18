@@ -26,6 +26,12 @@ type EgressProxy struct {
 	// allows through the traffic recording proxy instead of dialling the target
 	// (see CaptureChain). SOCKS5 is never chained.
 	Capture *CaptureChain
+	// Upstream, when set, moves the dial of every allowed target through the
+	// chain instead of dialling it from this proxy: the policy still decides
+	// what may be reached, only the exit moves (an external VPS exit, or a
+	// pool of hops). Capture and Upstream are mutually exclusive per request
+	// path: capture wins, as it records the whole chain's traffic.
+	Upstream *UpstreamChain
 	// LogPrefix is put before the protocol of every audit entry; the direct
 	// leg of a chained proxy logs "capture-https-connect" and "capture-http".
 	LogPrefix  string
@@ -191,6 +197,15 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "traffic capture upstream unavailable: "+err.Error(), http.StatusBadGateway)
 			return
 		}
+	} else if p.Upstream != nil {
+		// The policy decided; the chain moves the dial to its exit.
+		var hop string
+		if up, hop, err = p.Upstream.Dial(r.Context(), net.JoinHostPort(addr.String(), strconv.Itoa(port))); err != nil {
+			pol.logDecision(host, port, addr.String(), p.proto("https-connect"), EgressDecisionError, 0)
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hopPool.record(hop, true)
 	} else if up, err = pol.dialPinnedAddr(r.Context(), host, port, addr, p.proto("https-connect")); err != nil {
 		http.Error(w, err.Error(), egressErrorStatus(err))
 		return
@@ -244,6 +259,27 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 		tr = &http.Transport{
 			Proxy:             http.ProxyURL(p.Capture.proxyURL()),
 			DialContext:       p.Capture.dial,
+			DisableKeepAlives: true,
+		}
+	} else if p.Upstream != nil {
+		// The policy decided; the chain moves the dial to its exit.
+		var up net.Conn
+		var hop string
+		if _, addr, err = p.Policy.DialPinned(r.Context(), host, port, p.proto("http")); err != nil {
+			http.Error(w, err.Error(), egressErrorStatus(err))
+			return
+		}
+		if up, hop, err = p.Upstream.Dial(r.Context(), net.JoinHostPort(addr.String(), strconv.Itoa(port))); err != nil {
+			p.Policy.logDecision(host, port, addr.String(), p.proto("http"), EgressDecisionError, 0)
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hopPool.record(hop, true)
+		defer up.Close()
+		tr = &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return up, nil
+			},
 			DisableKeepAlives: true,
 		}
 	} else {
@@ -370,6 +406,17 @@ func (p *EgressProxy) handleSOCKS5Conn(ctx context.Context, c net.Conn) {
 	if err != nil {
 		_, _ = c.Write([]byte{0x05, socksReplyCode(err), 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
+	}
+	if p.Upstream != nil {
+		// The policy decided; the chain moves the dial to its exit.
+		var hop string
+		up.Close()
+		if up, hop, err = p.Upstream.Dial(ctx, net.JoinHostPort(addr.String(), strconv.Itoa(port))); err != nil {
+			pol.logDecision(host, port, addr.String(), p.proto("socks5"), EgressDecisionError, 0)
+			_, _ = c.Write([]byte{0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		hopPool.record(hop, true)
 	}
 	defer up.Close()
 
