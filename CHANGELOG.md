@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - **A sandbox runner transport timeout stays a runner outage and keeps the `sandbox_unavailable` pause cause (#1497).** A wrapped `context.DeadlineExceeded` from the sandbox runner while the task context is alive is a transport timeout, not the task's deadline: the task pauses with `sandbox_unavailable` and the sandbox log now names it a runner transport timeout instead of a generic runner outage. An expired run deadline returns the context error and does not pause the task.
 
+- **The #767 ask rules close three gaps: a renamed yaml Loader, a bare `pip install <dir>`, and a bare `npm install`.** The unsafe-deserialization rule asked only for `yaml.load` with `Loader=UnsafeLoader` or `FullLoader`, so a loader renamed after import (`MyLoader`, a bare `Loader`, a lowercase `loader`, a `CLoader`) ran without asking; the rule now asks for any `Loader=` that is not `SafeLoader`/`CSafeLoader` (with or without a `yaml.`/module prefix). The install rule asked for `pip install` of a path with `./`, `..\`, `~`, `git+` or an index flag, and for `npm install` only with `--registry`, so `pip install sdk` (a named target directory) and a bare `npm install` (which runs the target's `.npmrc`) ran without asking; `pip install` now also asks for an absolute or relative path argument, and `npm install` asks when it carries no package argument. A named package from the default index (`pip install requests`, `npm install lodash`) is still not this rule.
+
 ## [0.7.2] - 2026-12-14
 
 ### Security
