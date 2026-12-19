@@ -93,6 +93,17 @@ WSL2 native filesystem. See the README section
 [Docker Desktop on Windows and macOS](README.md#docker-desktop-on-windows-and-macos) for the
 migration of an existing `keys` and `data` directory.
 
+`./install.sh` / `./update.sh` layer `docker-compose.desktop.yml` automatically on macOS and Docker
+Desktop (and `docker-compose.orbstack.yml` on OrbStack). Manual `docker compose` commands still need
+the `-f` pair.
+
+**Worker `/workspace` on macOS:** the runner still bind-mounts `./data/tasks` by default. Worker
+processes run as uid `10001`; on virtiofs/Colima/Desktop, `chown 10001` is often not permitted, so
+Bash cannot create `i4`/`i5`/`main` under `/workspace` and intents stall. Prefer OrbStack's overlay
+(`-f docker-compose.orbstack.yml` after the desktop file) so task dirs live on a named volume inside
+the VM, or make the host task directory world-writable as a last resort. Runner logs warn when it
+falls back to `chmod 0777`.
+
 ### Access from another machine
 
 The console binds `127.0.0.1` by default. To reach it from Windows when ARTEX runs in WSL, from a
@@ -115,6 +126,23 @@ docker compose up -d artex
 
 Only expose it behind a firewall or a reverse proxy. The setup token protects the first-run claim,
 not the console afterwards.
+
+### SSH tunnels for containers (`host.docker.internal`)
+
+A tunnel that only listens on `127.0.0.1` is unreachable from containers. If the panel, runner, or
+workers must reach a host-side forward (LLM, ADB, private API) via `host.docker.internal`, bind the
+forward on all interfaces (and firewall it):
+
+```bash
+# Local listen on all interfaces so containers can reach host.docker.internal:PORT
+ssh -g -L 0.0.0.0:18001:127.0.0.1:18001 user@remote
+# or, with GatewayPorts enabled on the client/server:
+ssh -L 0.0.0.0:18001:127.0.0.1:18001 user@remote
+```
+
+Then point `.env` endpoints at `host.docker.internal:18001` (for example
+`ARTEX_LLM_PRIVATE_ENDPOINTS`). The compose files map `host.docker.internal` to the host gateway for
+both `artex` and `artex-runner`.
 
 ## Other installation paths
 
@@ -161,6 +189,24 @@ Install the buildx plugin:
 - Debian/Ubuntu: `sudo apt-get install docker-buildx-plugin`
 - Fedora: `sudo dnf install docker-buildx-plugin`
 - macOS with Colima: `brew install docker-buildx`
+
+### A task stays stuck with only paused intents
+
+Paused intents are not re-dispatched. Operator handoffs and operator pauses stay
+paused until you resume them (Sessions, or a chat reply). Any other paused intent
+is reopened automatically after 30 minutes so an abandoned pause does not pin the
+task. If you want to resume by hand: Sessions → resume, or reset the node state in
+PostgreSQL.
+
+### The runner exits with `missing image "artex-egress-proxy:local"`
+
+The per-task worker and egress-proxy images are build-only services. Build them once from the
+checkout (or pull them with `--profile build-only` on GHCR), then restart the runner:
+
+```bash
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d artex-runner
+```
 
 ### A local build stops with `agent isolation self-test failed`
 

@@ -66,7 +66,17 @@ type EgressLogEntry struct {
 	Protocol   string `json:"protocol"`
 	Decision   string `json:"decision"`
 	Bytes      int64  `json:"bytes"`
+	// DeniedBy names the block rule that denied the connection, when the
+	// decision is a deny caused by one. It lets an operator see which rule
+	// fired without re-deriving it from the scope.
+	DeniedBy string `json:"denied_by,omitempty"`
 }
+
+// ErrEgressQuota marks a connection the task's egress quota refused: the
+// destination was in scope, but the task already spent its byte or connection
+// budget. The proxy reports it as 429 / SOCKS 0x03, distinct from a scope
+// refusal, so a client does not read a spent budget as a missing approval.
+var ErrEgressQuota = errors.New("egress quota exceeded")
 
 // EgressLogger writes JSONL connection records to stdout and optionally a per-task file.
 type EgressLogger struct {
@@ -74,7 +84,24 @@ type EgressLogger struct {
 	stdout io.Writer
 	file   *os.File
 	taskID string
+	// strict makes a failed file write an error instead of a silent drop, and
+	// counts every dropped line in lost. The coverage interval (first/last
+	// timestamp and line count) is tracked in every mode so a reader can tell
+	// how much of a task's window the file actually covers.
+	strict bool
+	lost   int64
+	first  string
+	last   string
+	written int64
+	// spool holds lines the file could not take, newest last, up to spoolMax.
+	// A later Log flushes the spool first, so a transient write failure does
+	// not lose evidence; a line that cannot be spooled (full) is counted lost.
+	spool [][]byte
 }
+
+// spoolMax is how many audit lines the spool holds before a further failure is
+// a loss. It bounds the memory a stalled file can cost a task.
+const spoolMax = 4096
 
 // NewEgressLogger creates a logger writing to stdout (or w) and optionally logPath.
 func NewEgressLogger(taskID, logPath string, stdout io.Writer) *EgressLogger {
@@ -91,6 +118,51 @@ func NewEgressLogger(taskID, logPath string, stdout io.Writer) *EgressLogger {
 	return l
 }
 
+// SetStrict turns strict audit durability on or off. In strict mode a line the
+// file cannot take is counted in lost and Log reports it, so a caller that
+// refuses work on audit loss can see the count climb. The default is off, which
+// keeps the old best-effort behaviour.
+func (l *EgressLogger) SetStrict(on bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.strict = on
+}
+
+// Lost returns how many lines the file could not take since the logger began.
+func (l *EgressLogger) Lost() int64 {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lost
+}
+
+// Strict reports whether strict audit durability is on.
+func (l *EgressLogger) Strict() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.strict
+}
+
+// Coverage returns the first and last timestamp written and the number of lines
+// accepted, so a reader can state the interval the file actually covers rather
+// than assuming it spans the whole task.
+func (l *EgressLogger) Coverage() (first, last string, n int64) {
+	if l == nil {
+		return "", "", 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.first, l.last, l.written
+}
+
 // Close closes the underlying log file if open.
 func (l *EgressLogger) Close() {
 	if l == nil {
@@ -105,9 +177,13 @@ func (l *EgressLogger) Close() {
 }
 
 // Log emits one JSONL line to both stdout and the per-task egress.jsonl file.
-func (l *EgressLogger) Log(e EgressLogEntry) {
+// In strict mode a line the file cannot take is counted in lost and reported as
+// an error; in the default best-effort mode the drop is silent. The coverage
+// interval (first/last timestamp, accepted count) advances on every line the
+// file accepts, in either mode.
+func (l *EgressLogger) Log(e EgressLogEntry) error {
 	if l == nil {
-		return
+		return nil
 	}
 	if e.TaskID == "" {
 		e.TaskID = l.taskID
@@ -117,7 +193,7 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 	}
 	raw, err := json.Marshal(e)
 	if err != nil {
-		return
+		return err
 	}
 	raw = append(raw, '\n')
 	l.mu.Lock()
@@ -126,8 +202,121 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 		_, _ = l.stdout.Write(raw)
 	}
 	if l.file != nil {
-		_, _ = l.file.Write(raw)
+		// Flush anything a previous failure spooled before this line, so the
+		// file stays in order and a transient failure does not lose evidence.
+		l.flushSpoolLocked()
+		if _, err := l.file.Write(raw); err != nil {
+			if len(l.spool) < spoolMax {
+				l.spool = append(l.spool, raw)
+				return nil
+			}
+			l.lost++
+			if l.strict {
+				return err
+			}
+			return nil
+		}
+		if l.first == "" {
+			l.first = e.TS
+		}
+		l.last = e.TS
+		l.written++
 	}
+	return nil
+}
+
+// flushSpoolLocked writes the spooled lines to the file, keeping the ones it
+// cannot take at the head of the spool and counting them in lost. The caller
+// holds l.mu.
+func (l *EgressLogger) flushSpoolLocked() {
+	if l.file == nil || len(l.spool) == 0 {
+		return
+	}
+	kept := l.spool[:0]
+	for _, line := range l.spool {
+		if _, err := l.file.Write(line); err != nil {
+			l.lost++
+			kept = append(kept, line)
+			continue
+		}
+		l.written++
+	}
+	l.spool = kept
+}
+
+// Spooled returns how many audit lines are waiting in the spool for the file.
+func (l *EgressLogger) Spooled() int {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.spool)
+}
+
+// EgressQuota is the whole-task network budget the egress proxy enforces:
+// MaxBytes caps the total bytes every connection of the task may move
+// (client-to-target plus target-to-client), MaxConns caps how many connections
+// it may open. A zero field is unlimited. The proxy refuses a connection that
+// would exceed either with ErrEgressQuota, and logs the refusal as a
+// quota_exceeded decision, so an operator can see the budget was spent rather
+// than the target denied.
+type EgressQuota struct {
+	MaxBytes int64
+	MaxConns int64
+}
+
+// quotaState holds the shared spend counters. A scope reload copies the
+// pointer, so the budget follows the task across policy refreshes.
+type quotaState struct {
+	mu    sync.Mutex
+	bytes int64
+	conns int64
+}
+
+// tryConn reserves one connection against the quota. ok is false when the
+// connection limit is already spent.
+func (q *quotaState) tryConn(max int64) bool {
+	if q == nil {
+		return true
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if max > 0 && q.conns >= max {
+		return false
+	}
+	q.conns++
+	return true
+}
+
+// addBytes records n bytes moved and reports whether the byte budget is now
+// spent. The counter keeps counting past the limit so a reader can see the
+// overshoot; a refused connection never gets here.
+func (q *quotaState) addBytes(n int64) {
+	if q == nil || n <= 0 {
+		return
+	}
+	q.mu.Lock()
+	q.bytes += n
+	q.mu.Unlock()
+}
+
+// spent returns the bytes and connections spent so far.
+func (q *quotaState) spent() (bytes, conns int64) {
+	if q == nil {
+		return 0, 0
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.bytes, q.conns
+}
+
+// QuotaSpent returns the task's spent byte and connection counters.
+func (p *EgressPolicy) QuotaSpent() (bytes, conns int64) {
+	if p == nil {
+		return 0, 0
+	}
+	return p.quota.spent()
 }
 
 // EgressPolicy enforces per-task domain/CIDR allowlists with DNS pinning.
@@ -144,6 +333,23 @@ type EgressPolicy struct {
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	Logger   *EgressLogger
+	// AuditStrict refuses new work while the task's egress log is behind (a
+	// line it could not take), so a strict audited task does not run on a
+	// window the file does not cover. Off by default (best-effort logging).
+	AuditStrict bool
+	// ProxyToken, when set, is the task's proxy credential: the worker's
+	// proxy URLs carry it as userinfo, and the proxy admits a request only
+	// when it presents the same token (HTTP Proxy-Authorization, SOCKS5
+	// username/password). It stops another task on a shared or broad network
+	// from borrowing this task's proxy attribution. Empty keeps the
+	// credential-less behaviour. The runner generates one per task.
+	ProxyToken string
+	// Quota is the task's whole-task network budget: the total bytes its
+	// connections may move and the number of connections it may open. A zero
+	// field is unlimited. The counters live behind a pointer so a scope reload
+	// (current) keeps spending the same budget instead of resetting it.
+	Quota EgressQuota
+	quota *quotaState
 	// Never lists prefixes denied even when a scope CIDR covers them (the
 	// Kubernetes backend passes cluster and metadata ranges here).
 	Never []netip.Prefix
@@ -193,6 +399,11 @@ func (p *EgressPolicy) HostInScope(host string) bool {
 		if _, hit := p.deniedAddr(addr); hit {
 			return false
 		}
+		// A protected management network is never in scope, even under an exact
+		// grant that would otherwise open a runtime-network Never range.
+		if managementnet.Contains(addr.Unmap()) {
+			return false
+		}
 		return p.ipInScopeCIDR(addr)
 	}
 	if _, hit := p.deniedDomain(host); hit {
@@ -215,6 +426,7 @@ func NewEgressPolicy(taskID string, domains, cidrs []string, logger *EgressLogge
 	p := &EgressPolicy{
 		TaskID: taskID,
 		Logger: logger,
+		quota:  &quotaState{},
 	}
 	if len(domains) > 0 {
 		p.Domains = make([]string, 0, len(domains))
@@ -544,7 +756,47 @@ func (p *EgressPolicy) current(ctx context.Context) (*EgressPolicy, error) {
 	if p.Logger != nil {
 		current.Logger = p.Logger
 	}
+	if current.ProxyToken == "" {
+		current.ProxyToken = p.ProxyToken
+	}
+	// The quota budget follows the task across reloads: the refreshed policy
+	// carries no spend of its own, so keep the shared counters and the limits.
+	current.quota = p.quota
+	if current.Quota == (EgressQuota{}) {
+		current.Quota = p.Quota
+	}
 	return &current, nil
+}
+
+// ReserveConn admits one connection against the task's egress quota. It
+// returns ErrEgressQuota (and logs a quota_exceeded decision) when the byte
+// budget is already spent or the connection limit is reached; a nil quota
+// admits everything. Call it after the scope check and before dialling.
+func (p *EgressPolicy) ReserveConn(host string, port int, protocol string) error {
+	if p == nil || p.quota == nil {
+		return nil
+	}
+	if p.Quota.MaxBytes > 0 {
+		if b, _ := p.quota.spent(); b >= p.Quota.MaxBytes {
+			p.logDecision(host, port, "", protocol, "quota_exceeded", 0)
+			return fmt.Errorf("%w: task byte budget %d spent", ErrEgressQuota, p.Quota.MaxBytes)
+		}
+	}
+	if !p.quota.tryConn(p.Quota.MaxConns) {
+		p.logDecision(host, port, "", protocol, "quota_exceeded", 0)
+		return fmt.Errorf("%w: task connection limit %d reached", ErrEgressQuota, p.Quota.MaxConns)
+	}
+	return nil
+}
+
+// ChargeBytes records n bytes a connection moved against the task's byte
+// budget. The counter keeps counting past the limit so the overshoot stays
+// visible; only new connections are refused.
+func (p *EgressPolicy) ChargeBytes(n int64) {
+	if p == nil {
+		return
+	}
+	p.quota.addBytes(n)
 }
 
 func (p *EgressPolicy) inNever(addr netip.Addr) bool {
@@ -562,6 +814,48 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 	return false
 }
 
+// exactScopeGrant reports whether a scope entry names addr exactly: a /32 (or
+// /128) scope CIDR, or a bare scope IP. An exact grant is the operator's
+// explicit decision about that one address, so it opens a runtime-network
+// Never range (a task or egress network subnet, a bridge gateway) that would
+// otherwise deny it. It never opens the hard denies: loopback, link-local,
+// unspecified, multicast, the NAT64/6to4 forms of a denied IPv4 address, and
+// the protected management networks stay closed whatever the scope says. A
+// private range is not a hard deny: a wide scope opens it today, so an exact
+// grant inside it opens the address too.
+func (p *EgressPolicy) exactScopeGrant(addr netip.Addr) bool {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() || nat64WKP.Contains(addr) {
+		return false
+	}
+	switch {
+	case addr.Is4():
+		b := addr.As4()
+		if b[0] == 0 || b[0] >= 224 { // 0.0.0.0/8 unspecified, 224.0.0.0/4 multicast, 240.0.0.0/4 reserved
+			return false
+		}
+		if b[0] == 127 { // loopback
+			return false
+		}
+		if b[0] == 169 && b[1] == 254 { // link-local
+			return false
+		}
+	case addr.Is6():
+		if !addr.IsGlobalUnicast() || addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() {
+			return false
+		}
+		if b := addr.As16(); b[0] == 0xfc || b[0] == 0xfd { // unique-local fc00::/7
+			return false
+		}
+	}
+	for _, pfx := range p.CIDRs {
+		if pfx.Bits() >= addr.BitLen() && pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 // ipInScopeCIDR reports whether a scope CIDR opens addr. A NAT64 gateway
 // connects 64:ff9b::a.b.c.d (nat64WKP) to a.b.c.d, so no scope opens such an
 // address when a.b.c.d is in Never or default-denied. RFC 6052 does not allow
@@ -570,7 +864,11 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if p.inNever(addr) {
-		return false
+		// An exact /32 (or /128) scope grant is the operator's explicit decision
+		// about that address and opens a runtime-network Never range; the hard
+		// denies (management networks, loopback, link-local, metadata, NAT64
+		// forms) stay closed.
+		return p.exactScopeGrant(addr)
 	}
 	if nat64WKP.Contains(addr) {
 		b := addr.As16()
@@ -775,10 +1073,25 @@ func (p *EgressPolicy) Check(ctx context.Context, host string, port int, protoco
 		if errors.Is(err, ErrEgressDNS) {
 			decision = EgressDecisionResolveFailed
 		}
-		p.logDecision(host, port, ipStr, protocol, decision, 0)
+		p.logDecision(host, port, ipStr, protocol, decision, 0, p.denyRuleFor(host))
 		return addr, err
 	}
 	return addr, nil
+}
+
+// denyRuleFor names the block rule that denied a host, for the audit log's
+// denied_by field. It re-checks only the cheap host-layer rules (no DNS), so a
+// scope refusal (no matching rule) returns "".
+func (p *EgressPolicy) denyRuleFor(host string) string {
+	if r, hit := p.deniedDomain(host); hit {
+		return denyReason(r)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if r, hit := p.deniedAddr(addr); hit {
+			return denyReason(r)
+		}
+	}
+	return ""
 }
 
 // checkTarget adds the SOCKS5-only exact ADB endpoint allowance in front of
@@ -847,18 +1160,52 @@ func (p *EgressPolicy) dialPinnedAddr(ctx context.Context, host string, port int
 	return conn, nil
 }
 
-func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64) {
-	if p.Logger != nil {
-		p.Logger.Log(EgressLogEntry{
-			TaskID:     p.TaskID,
-			Host:       host,
-			Port:       port,
-			ResolvedIP: ip,
-			Protocol:   protocol,
-			Decision:   decision,
-			Bytes:      n,
-		})
+func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64, deniedBy ...string) {
+	if p.Logger == nil {
+		return
 	}
+	e := EgressLogEntry{
+		TaskID:     p.TaskID,
+		Host:       host,
+		Port:       port,
+		ResolvedIP: ip,
+		Protocol:   protocol,
+		Decision:   decision,
+		Bytes:      n,
+	}
+	if len(deniedBy) > 0 {
+		e.DeniedBy = deniedBy[0]
+	}
+	p.Logger.Log(e)
+}
+
+// AuditLost returns how many audit lines the task's egress log could not take.
+// A caller running a strict audited profile refuses new work once this is
+// non-zero and growing, because the file no longer covers the task's window.
+func (p *EgressPolicy) AuditLost() int64 {
+	if p == nil || p.Logger == nil {
+		return 0
+	}
+	return p.Logger.Lost()
+}
+
+// AuditBehind reports whether a strict audited policy must refuse new work:
+// AuditStrict is on and the log has at least one line it could not take or is
+// still holding in the spool, so the file does not yet cover the task's window.
+func (p *EgressPolicy) AuditBehind() bool {
+	if p == nil || !p.AuditStrict {
+		return false
+	}
+	return p.AuditLost() > 0 || p.Logger.Spooled() > 0
+}
+
+// AuditCoverage returns the first and last timestamp the task's egress log
+// accepted and how many lines it took, the interval the file actually covers.
+func (p *EgressPolicy) AuditCoverage() (first, last string, n int64) {
+	if p == nil || p.Logger == nil {
+		return "", "", 0
+	}
+	return p.Logger.Coverage()
 }
 
 // CheckURL validates a navigation/fetch URL against the task scope allowlist.

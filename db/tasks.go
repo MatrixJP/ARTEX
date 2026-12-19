@@ -72,6 +72,10 @@ type Task struct {
 	TaskMode            string   `json:"task_mode"`
 	CoverageProfile     string   `json:"coverage_profile,omitempty"`
 	CoverageRiskClasses []string `json:"coverage_risk_classes,omitempty"`
+	// NoiseProfile overrides the global noise profile for this task (#7): its
+	// egress pacing and prompt guidance follow it. "" (default) = follow the
+	// global profile.
+	NoiseProfile string `json:"noise_profile,omitempty"`
 }
 
 // TaskDeleteResult reports optional related-data cleanup performed in the same
@@ -201,6 +205,10 @@ type TaskCreateOptions struct {
 	Turbo          bool
 	TurboChangedBy string
 	TurboClientIP  string
+	// NoiseProfile overrides the global noise profile for this task (#7):
+	// "off", "quiet", "balanced" or "aggressive". "" (default) = follow the
+	// global profile. Validated by the caller (server) before it is stored.
+	NoiseProfile string
 	// CompanyScopeByAgent marks CompanyIDs supplied by an LLM orchestration tool
 	// (spawn_task) rather than an authenticated operator. The link is inserted
 	// approved_by_operator=false (coverage-only), except for a company whose
@@ -304,6 +312,7 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		TaskMode:            taskMode,
 		CoverageProfile:     coverageProfile,
 		CoverageRiskClasses: coverageRiskClasses,
+		NoiseProfile:        opts.NoiseProfile,
 	}
 	rotate := false
 	if opts.LLMRotate != nil {
@@ -311,17 +320,22 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 	}
 	t.LLMRotate = rotate
 	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
+	// A task created against an explicit target (a domain or IP rule) is scoped
+	// even when no company is linked: the operator named what may be tested, so
+	// the target gate must apply to it. Without this a bare "test example.com"
+	// task ran with the gate off and could touch anything.
+	targetScoped := hasScope || taskInterceptRulesNameTarget(opts.InterceptRules)
 	targetGateOptOut := false
 	if opts.TargetGate != nil {
 		t.TargetGate = *opts.TargetGate
 		targetGateOptOut = !*opts.TargetGate
 	} else {
-		t.TargetGate = hasScope
+		t.TargetGate = targetScoped
 	}
 	if err := tx.QueryRow(`
-INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, task_mode, coverage_profile, coverage_risk_classes, turbo)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut, taskMode, coverageProfile, string(riskClassesJSON), opts.Turbo).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, task_mode, coverage_profile, coverage_risk_classes, turbo, noise_profile)
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut, taskMode, coverageProfile, string(riskClassesJSON), opts.Turbo, opts.NoiseProfile).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	t.Turbo = opts.Turbo
@@ -343,6 +357,20 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, descripti
 	}
 	if err := insertTaskInterceptRules(tx, t.ID, opts.InterceptRules); err != nil {
 		return nil, err
+	}
+	// A target-only task (an explicit domain/IP rule, no company link) gets its
+	// target frozen as approved task scope in the same transaction: the gate is
+	// on for it, and the sandbox egress allowlist must contain the target too,
+	// otherwise the task is gated but cannot reach what it was asked to test.
+	//
+	// The condition is "no company", not "no scope": a task with rules but no
+	// company link is exactly the target-only case, and hasScope is true for it
+	// because rules count as scope. Testing hasScope here skipped the freeze for
+	// every task the branch exists for.
+	if len(opts.CompanyIDs) == 0 && targetScoped {
+		if err := insertTargetScopeEgress(tx, t.ID, opts.InterceptRules); err != nil {
+			return nil, err
+		}
 	}
 	if len(opts.LLMProfileIDs) == 0 {
 		t.LLMFailoverState = "default"
@@ -533,12 +561,12 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 
 const taskCols = `id, COALESCE(name,''), category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
-description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), first_run_at, deadline_at, target_gate, COALESCE(task_mode,'goal'), COALESCE(coverage_profile,''), COALESCE(coverage_risk_classes,'[]'::jsonb), turbo`
+description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), first_run_at, deadline_at, target_gate, COALESCE(task_mode,'goal'), COALESCE(coverage_profile,''), COALESCE(coverage_risk_classes,'[]'::jsonb), turbo, COALESCE(noise_profile,'')`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
 	var rawRiskClasses []byte
-	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate, &t.TaskMode, &t.CoverageProfile, &rawRiskClasses, &t.Turbo); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate, &t.TaskMode, &t.CoverageProfile, &rawRiskClasses, &t.Turbo, &t.NoiseProfile); err != nil {
 		return nil, err
 	}
 	if len(rawRiskClasses) > 0 {
@@ -594,6 +622,9 @@ type TaskPatch struct {
 	TargetGate *bool
 	// Turbo flips the per-task Turbo mode; nil = leave unchanged.
 	Turbo     *bool
+	// NoiseProfile overrides the global noise profile for this task (#7);
+	// nil = leave unchanged. "" resets to the global profile.
+	NoiseProfile *string
 	ChangedBy string
 	ClientIP  string
 }
@@ -683,9 +714,10 @@ func updateTask(q queryRower, id int64, patch TaskPatch) (*Task, error) {
 	plan_quiet_mode = CASE WHEN $5::boolean THEN $6 ELSE plan_quiet_mode END,
 	target_gate = CASE WHEN $7::boolean THEN $8 ELSE target_gate END,
 	target_gate_opt_out = CASE WHEN $7::boolean THEN (NOT $8) ELSE target_gate_opt_out END,
-	turbo = CASE WHEN $9::boolean THEN $10 ELSE turbo END
+	turbo = CASE WHEN $9::boolean THEN $10 ELSE turbo END,
+	noise_profile = CASE WHEN $11::boolean THEN $12 ELSE noise_profile END
 WHERE id=$1 AND deleted_at IS NULL
-RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.PlanQuietMode != nil, patch.PlanQuietMode, patch.TargetGate != nil, patch.TargetGate, patch.Turbo != nil, patch.Turbo))
+RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.PlanQuietMode != nil, patch.PlanQuietMode, patch.TargetGate != nil, patch.TargetGate, patch.Turbo != nil, patch.Turbo, patch.NoiseProfile != nil, patch.NoiseProfile))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

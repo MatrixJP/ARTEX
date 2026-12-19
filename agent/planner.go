@@ -579,12 +579,12 @@ Task goal: {{.Goal}}
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient.`
 
 func plannerSystem(goal, dataDir, workDir string) string {
-	return plannerSystemWithMode(goal, dataDir, workDir, false)
+	return plannerSystemWithMode(context.Background(), goal, dataDir, workDir, false)
 }
 
-func plannerSystemWithMode(goal, dataDir, workDir string, compact bool) string {
+func plannerSystemWithMode(ctx context.Context, goal, dataDir, workDir string, compact bool) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + plannerCompactSystemNote(compact) + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock()
+	return body + plannerCompactSystemNote(compact) + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlockFor(ctx)
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
@@ -716,7 +716,7 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// The main run directory <workDir>/tasks/<taskID>/main; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystemWithMode(goal, p.workDir, taskDir, compactView)
+	sysBody := plannerSystemWithMode(ctx, goal, p.workDir, taskDir, compactView)
 	constraints := ""
 	if p.wantConstraints() {
 		constraints = constraintBlock(ts)

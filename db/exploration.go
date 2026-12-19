@@ -37,6 +37,12 @@ const IntentClaimTTL = 90 * time.Second
 // how often the engine looks for expired claims to take over.
 const IntentClaimHeartbeatInterval = 15 * time.Second
 
+// PausedAutoReopenAfter is how long an intent may stay paused before the sweep
+// reopens it. Operator handoffs (waiting for a reply) and operator pauses are
+// excluded. 30 min is long enough to answer a question in the UI and short
+// enough that an abandoned paused intent does not pin the task forever.
+const PausedAutoReopenAfter = 30 * time.Minute
+
 // newUnclaimToken returns a fresh random claim token (128 bits, hex).
 func newUnclaimToken() (string, error) {
 	var b [16]byte
@@ -463,6 +469,29 @@ func (s *ExplorationStore) ResetRunningIntents() (int64, error) {
       AND state='running' AND intent_id IN (SELECT id FROM reclaimed)
 )
 SELECT count(*) FROM reclaimed`, s.expID, IntentClaimTTL.Seconds()).Scan(&n)
+	return n, err
+}
+
+// ReopenPausedIntents returns long-paused intents to 'open' so workers can
+// re-claim them. Operator handoffs and operator pauses are kept: they wait for
+// a human, not for the clock. updated_at is the settle time (triggers bump it).
+func (s *ExplorationStore) ReopenPausedIntents(after time.Duration) (int64, error) {
+	if after <= 0 {
+		after = PausedAutoReopenAfter
+	}
+	var n int64
+	err := s.db.QueryRow(`WITH reopened AS (
+    UPDATE exploration_nodes SET state='open', unclaim_token=NULL, content_version=content_version+1
+    WHERE exploration_id=$1 AND kind='intent' AND state='paused'
+      AND COALESCE(blocked_reason,'') NOT IN ('operator_handoff','work_paused_by_user')
+      AND updated_at < now() - $2 * INTERVAL '1 second'
+    RETURNING id
+   ), released AS (
+    UPDATE coverage_frontier SET state='untested', updated_at=now()
+    WHERE task_id=(SELECT id FROM tasks WHERE exploration_id=$1)
+      AND state='running' AND intent_id IN (SELECT id FROM reopened)
+   )
+   SELECT count(*) FROM reopened`, s.expID, after.Seconds()).Scan(&n)
 	return n, err
 }
 
@@ -1321,14 +1350,16 @@ ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
 }
 
 // HasActiveIntent reports whether this exploration has any intent still in play
-// (state open OR running). Used to decide whether to kick the FIRST planner round:
-// a seeded task's intent may already have been claimed (open→running) by a worker
-// before the check, so counting only 'open' (Frontier) races with worker claim and
-// wrongly kicks a redundant first round. Counting open+running is race-proof.
+// (state open, running, OR paused). Used when deciding goalless completion: a
+// paused intent is parked work that still needs an operator resume (or a later
+// claim), so settling the task to done while only paused rows remain would
+// strand that work. open+running alone also races the first planner kick with
+// worker claim; including paused keeps parked handoffs from looking like an
+// empty frontier.
 func (s *ExplorationStore) HasActiveIntent() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
-WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.expID).Scan(&exists)
+WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running','paused'))`, s.expID).Scan(&exists)
 	return exists, err
 }
 

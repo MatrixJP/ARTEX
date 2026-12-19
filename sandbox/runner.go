@@ -19,6 +19,11 @@ import (
 type Backend interface {
 	Ping(ctx context.Context) error
 	Recover(ctx context.Context) (int, error)
+	// Precheck verifies images and other startup prerequisites. A non-nil
+	// error refuses the runner before the first task (missing build-only
+	// images, for example). Optional: backends that do not implement it are
+	// skipped.
+	Precheck(ctx context.Context) error
 	WorkerCount() int
 	Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error)
 	Kill(ctx context.Context, taskID string) error

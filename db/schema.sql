@@ -586,6 +586,9 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate_opt_out BOOLEAN NOT NULL 
 -- turbo. false (default) = every request waits for an operator. Also added by migration 0031.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS turbo BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_rotate BOOLEAN NOT NULL DEFAULT false;
+-- Per-task noise profile (#7): overrides the global noise_profile for this task's
+-- egress pacing and prompt guidance. '' (default) = follow the global profile.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS noise_profile TEXT NOT NULL DEFAULT '';
 -- Concurrency-limit hold state; backfills old databases. true=queued due to the concurrency limit, auto-starts when a slot frees up.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued BOOLEAN NOT NULL DEFAULT false;
 -- Asset coverage feature switch; backfills old databases. true (default)=compute/show test coverage, auto-accumulate test scope,
@@ -1310,6 +1313,9 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_note TEXT NOT NULL DE
 -- tested and did not work; confidence_rationale is why the conclusion holds.
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS counterevidence TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence_rationale TEXT NOT NULL DEFAULT '';
+-- How to fix it (Markdown, optional). The deliverable report renders this per
+-- finding so an operator can patch without re-deriving the fix from the PoC.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS remediation TEXT NOT NULL DEFAULT '';
 -- Report stage after triage (none / submitted / accepted / rejected / duplicate).
 -- Separate from status so a finding can be confirmed and submitted at once; RSI
 -- lessons still read status. Server whitelist, no CHECK (same as status).

@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"net/netip"
+	"strings"
 )
 
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
@@ -116,6 +118,67 @@ func insertTaskInterceptRules(tx *sql.Tx, taskID int64, rules []TaskInterceptRul
 INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
 VALUES ($1,$2,$3,$4,$5,$6)`, taskID, r.Enabled, normalizeRuleAction(r.Action), r.Kind, r.Pattern, r.Note); err != nil {
 			return fmt.Errorf("insert task intercept rule %q: %w", r.Pattern, err)
+		}
+	}
+	return nil
+}
+
+// taskInterceptRulesNameTarget reports whether the rules name a concrete target
+// (a domain or an IP/CIDR) rather than only a URL/keyword shape. A task created
+// against such a target is scoped, so the target gate applies to it by default.
+func taskInterceptRulesNameTarget(rules []TaskInterceptRuleInput) bool {
+	for _, r := range rules {
+		switch r.Kind {
+		case "exact_domain", "fuzzy_domain", "domain_suffix", "exact_ip", "fuzzy_ip", "cidr":
+			if strings.TrimSpace(r.Pattern) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// insertTargetScopeEgress freezes the targets a task was created against as
+// approved, unexpanded task_scope rows, so the sandbox egress allowlist and the
+// target gate both see the target the operator named. Only domain/IP kinds are
+// copied; URL and keyword shapes grant no address space.
+func insertTargetScopeEgress(tx *sql.Tx, taskID int64, rules []TaskInterceptRuleInput) error {
+	for _, r := range rules {
+		pattern := strings.TrimSpace(r.Pattern)
+		if pattern == "" {
+			continue
+		}
+		kind, dom, net := "", "", ""
+		switch r.Kind {
+		case "exact_domain", "fuzzy_domain", "domain_suffix":
+			kind, dom = "root_domain", strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(pattern, "*."), "."))
+		case "exact_ip":
+			kind, net = "ip", ipToHostCIDR(pattern)
+		case "cidr":
+			kind = "cidr"
+			if p, err := netip.ParsePrefix(pattern); err == nil {
+				net = p.Masked().String()
+			}
+		default:
+			continue // fuzzy_ip and URL/keyword shapes name no address space
+		}
+		if kind == "" || (dom == "" && net == "") {
+			continue
+		}
+		// An empty domain/net must be SQL NULL, not '': the ::cidr cast rejects
+		// the empty string, and upsertTaskScope passes nil for the same reason.
+		var domVal, netVal any
+		if dom != "" {
+			domVal = dom
+		}
+		if net != "" {
+			netVal = net
+		}
+		if _, err := tx.Exec(`
+INSERT INTO task_scope(task_id, kind, domain, net, value, source, reason, expanded, approved_by_operator)
+VALUES ($1,$2,$3,$4::cidr,NULL,'manual','target named at task creation',false,true)
+ON CONFLICT DO NOTHING`, taskID, kind, domVal, netVal); err != nil {
+			return fmt.Errorf("freeze target scope %q: %w", pattern, err)
 		}
 	}
 	return nil

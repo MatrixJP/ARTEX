@@ -48,6 +48,7 @@ export interface Task {
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
   target_gate?: boolean; // target approval gate (opt-in; defaults on for scoped tasks); off = no network-target approval and no target rule enforcement
   turbo?: boolean; // Turbo mode (on by default): the platform accepts this task's approvals automatically; block rules and network controls still apply
+  noise_profile?: NoiseProfileName | ""; // per-task noise profile override; absent/empty = follow the global profile
 }
 
 // TaskPlanning is the planner_progress row of GET /tasks/{id}.
@@ -581,6 +582,7 @@ export interface Finding {
   verification_note?: string; // why the status was reached; empty when verified
   counterevidence?: string; // what was tested and did not work; optional, omitted when empty
   confidence_rationale?: string; // why the conclusion holds; optional, omitted when empty
+  remediation?: string; // how to fix it (Markdown); optional, omitted when empty
   id: string;
   finding_id?: string; // row id in the standalone findings table, the handle for status updates (may be missing for old in-task nodes)
   vulnclass: string;
@@ -733,6 +735,35 @@ export interface ChatAttachment {
   abs?: string; // absolute path (returned for scope=staging uploads; write it into the description before creating the task)
 }
 
+// CloseoutSummary is the structured end-of-task finding tally emitted as
+// activity metadata. The prose summary is for humans; these numbers are what a
+// panel reads.
+export type CloseoutSummary = {
+  total: number;
+  verified: number;
+  unverified: number;
+  blocked: number;
+  by_severity?: Record<string, number>;
+  missing_remediation: number;
+  unbound_evidence: number;
+};
+
+// CloseoutOwedFinding is one finding the closeout still owes work on.
+export type CloseoutOwedFinding = {
+  id: string;
+  summary: string;
+  severity: string;
+  no_remediation: boolean;
+  unbound: boolean;
+};
+
+// CloseoutView is GET /api/tasks/{id}/closeout: the end-of-task tally plus the
+// findings it still owes work on, so the overview can link straight to them.
+export type CloseoutView = CloseoutSummary & {
+  summary: string;
+  owed: CloseoutOwedFinding[];
+};
+
 export interface Activity {
   seq: number;
   intent_id?: string;
@@ -746,6 +777,7 @@ export interface Activity {
   detail?: string;
   metadata?: {
     llm_transition?: LLMTransition;
+    closeout?: CloseoutSummary;
   };
   source_task_id?: string;
   inherited?: boolean;

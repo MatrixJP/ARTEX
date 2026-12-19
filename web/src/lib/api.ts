@@ -1,4 +1,4 @@
-import type { LLMCachePolicy, LLMPolicyInput } from "@/lib/types";
+import type { LLMCachePolicy, LLMPolicyInput, NoiseProfileName } from "@/lib/types";
 // Real backend client. /api/* is proxied to the Go backend (next.config rewrites).
 // Returns the domain types in lib/types.ts. Shapes match the backend handlers;
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
@@ -27,6 +27,7 @@ import type {
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
+  CloseoutView,
   CommandRecord,
   Company,
   CompanyScopeMutation,
@@ -321,6 +322,9 @@ export type TaskEgressView = {
   audit_written: boolean;
   audit_size: number;
   audit_mtime: string;
+  audit_first: string;
+  audit_last: string;
+  audit_lines: number;
   entries: TaskEgressEntry[] | null;
   entries_truncated: boolean;
 };
@@ -446,6 +450,7 @@ export const api = {
     credentials?: TaskCredentialInput[];
     targetGate?: boolean; // omitted = backend default (on for scoped tasks); false = explicit opt-out
     turbo?: boolean; // omitted = off
+    noiseProfile?: NoiseProfileName | ""; // omitted/empty = follow the global profile
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -466,11 +471,14 @@ export const api = {
       credentials: input.credentials ?? [], // test accounts declared at creation; an empty password = the agent generates and records it (#3)
       target_gate: input.targetGate, // undefined is dropped by JSON.stringify: the backend then defaults it on for scoped tasks
       turbo: input.turbo, // undefined is dropped by JSON.stringify, so an untouched form sends the same payload as before
+      noise_profile: input.noiseProfile ?? undefined, // undefined is dropped: the backend then follows the global profile
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   setTaskTargetGate: (id: string, targetGate: boolean) => patch<Task>(`/tasks/${id}`, { target_gate: targetGate }),
   setTaskTurbo: (id: string, turbo: boolean) => patch<Task>(`/tasks/${id}`, { turbo }),
+  setTaskNoiseProfile: (id: string, noiseProfile: NoiseProfileName | "") =>
+    patch<Task>(`/tasks/${id}`, { noise_profile: noiseProfile }),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
@@ -1011,6 +1019,9 @@ export const api = {
     }));
   },
   activityDetail: (id: number, task?: string) => get<{ detail: string }>(`/exploration/activity/${id}${tq(task)}`),
+  // End-of-task finding tally. Served live rather than read off the settle activity:
+  // remediation can be written after the task settled.
+  taskCloseout: (task: string) => get<CloseoutView>(`/tasks/${encodeURIComponent(task)}/closeout`),
   // Reverse-paginated session history. session = "main" | "plan" | "intent:<id>".
   // before=0 → latest page; before=<id> → the older page ending before that id.
   // snapshotCursor is the TASK-level max id at query time — open the task SSE at

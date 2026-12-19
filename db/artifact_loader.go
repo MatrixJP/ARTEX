@@ -29,7 +29,10 @@ var artifactDeserializerPattern = artifactLoaderPattern(
 		`\bmarshal\s*\.\s*loads?\s*\(|` +
 		`\btorch\s*\.\s*load\s*\(|` +
 		`\byaml\s*\.\s*(?:unsafe_load|full_load)\s*\(|` +
-		`\byaml\s*\.\s*load(?:_all)?\s*\(.{0,160}?Loader\s*=\s*(?:yaml\s*\.\s*)?(?-i:\bC?(?:Unsafe|Full)?Loader\b)|` +
+		// A Loader= asks unless it names a safe loader: SafeLoader/CSafeLoader
+		// (optionally yaml.- or module-qualified), so a renamed loader
+		// (MyLoader, loader) asks too.
+		`\byaml\s*\.\s*load(?:_all)?\s*\(.{0,160}?(?-i:Loader\s*=\s*(?:[\w.]*\.)?(?:C?Unsafe(?:Loader)?|Full(?:Loader)?|Loader|loader|CLoader|[^SC]\w*Loader|C[^S]\w*Loader))\b|` +
 		`\ballow_pickle\s*=\s*(?:True|true|1)\b|` +
 		`\bread_pickle\s*\(|` +
 		`(?:\\[nrt]|\b)(?:import\s+pickle\b|from\s+pickle\s+import\b|python3?\s+-m\s+pickle\b)` +
@@ -43,11 +46,14 @@ var artifactPythonStartupPattern = artifactLoaderPattern(
 )
 
 // Installing from the target: a local path, a git URL, or an index that is not
-// the default. -I (--ignore-installed) is not an index flag.
+// the default. -I (--ignore-installed) is not an index flag. A bare
+// `pip install <path>` and a bare `npm install` ask too: a path with no ./,
+// ..\, ~ or git+ (a named directory such as `pip install sdk`) is still a
+// target tree, and npm install without --registry runs the target's .npmrc.
 var artifactPackageInstallPattern = artifactLoaderPattern(
 	`(?:` +
-		`(?:\\[nrt]|\b)pip3?\s+install\b.{0,240}?(?:\./|\.\.\\|git\+|~/?|(?-i:(?:--index-url|--extra-index-url|--find-links|(?:^|[\s\\])-i(?:[\s=]|https?://))))|` +
-		`(?:\\[nrt]|\b)npm\s+ci\b|(?:\\[nrt]|\b)npm\s+install\b.{0,120}?(?-i:--registry\b)` +
+		`(?:\\[nrt]|\b)pip3?\s+install\b.{0,240}?(?:\./|\.\.\\|git\+|~/|(?-i:(?:--index-url|--extra-index-url|--find-links|(?:^|[\s\\])-i(?:[\s=]|https?://)))|(?-i:\s/[\w./-]+)|(?-i:\s[\w.-]+/[\w./-]+))|` +
+		`(?:\\[nrt]|\b)npm\s+ci\b|(?:\\[nrt]|\b)npm\s+install\b(?:.{0,120}?--registry\b|"(?:\}|$)|$)` +
 		`)`,
 )
 

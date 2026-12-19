@@ -76,6 +76,11 @@ type Task struct {
 	TaskMode             string                 `json:"task_mode"`              // "goal" (default) or "coverage" (Active-SLAM frontier)
 	CoverageProfile      string                 `json:"coverage_profile,omitempty"`
 	CoverageRiskClasses  []string               `json:"coverage_risk_classes,omitempty"`
+	// NoiseProfile overrides the global noise profile for this task (#7):
+	// "off", "quiet", "balanced" or "aggressive". "" = follow the global
+	// profile. The per-task governor is registered in the egress package from
+	// this value at load and at every change.
+	NoiseProfile string `json:"noise_profile,omitempty"`
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
 	Store                *pgdb.ExplorationStore `json:"-"`
@@ -1258,7 +1263,24 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 	}
 	t.targetGate.Store(pt.TargetGate)
 	t.turbo.Store(pt.Turbo)
+	t.NoiseProfile = pt.NoiseProfile
+	// A task with its own noise profile paces on its own governor (#7); an
+	// empty profile leaves the task on the process governor.
+	egress.RegisterTaskProfile(t.ID, taskNoiseProfile(pt.NoiseProfile))
 	return t
+}
+
+// taskNoiseProfile resolves a stored per-task noise profile name into an
+// egress profile. An unknown or empty name is off, which RegisterTaskProfile
+// reads as "no per-task governor".
+func taskNoiseProfile(name string) egress.Profile {
+	if name == "" {
+		return egress.Profile{}
+	}
+	if p, ok := egress.ProfileByName(name); ok {
+		return p
+	}
+	return egress.Profile{}
 }
 
 func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
@@ -1344,6 +1366,11 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// Turbo: the committed flag is what a decision is checked against, so a
 	// switch off holds from the commit above even before this store.
 	task.turbo.Store(updated.Turbo)
+	// Per-task noise profile (#7): republish the task's governor so the next
+	// paced request and the next prompt build follow the new profile. An empty
+	// profile removes the per-task governor (back on the process profile).
+	task.NoiseProfile = updated.NoiseProfile
+	egress.RegisterTaskProfile(task.ID, taskNoiseProfile(updated.NoiseProfile))
 	wasTargetGateEnabled := task.targetGate.Load()
 	task.targetGate.Store(updated.TargetGate)
 	if wasTargetGateEnabled && !updated.TargetGate {
@@ -1668,6 +1695,12 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
 	        -- Leaving the paused state: credit the paused interval back onto the
 	        -- deadline so the timeout budget only counts running time (#1).
 	        WHEN paused_at IS NOT NULL AND deadline_at IS NOT NULL THEN deadline_at + (now() - paused_at)
+	        -- Leaving the concurrency queue: credit the queued interval the same
+	        -- way — a queued task runs nothing, so its deadline must not pass
+	        -- while it waits for a slot. Only when leaving ($3=false): a
+	        -- re-admission that keeps the task queued must not credit time it
+	        -- is still waiting in.
+	        WHEN NOT $3 AND queued_at IS NOT NULL AND deadline_at IS NOT NULL THEN deadline_at + (now() - queued_at)
 	        ELSE deadline_at
 	    END,
 	    paused_at=NULL,
@@ -1731,7 +1764,15 @@ func (m *Manager) ApplyTaskPause(id string) error {
 	}
 	var mode string
 	err = m.pg.QueryRow(`UPDATE tasks
-		SET paused=true, queued=false, queued_at=NULL, paused_at=now()
+		SET paused=true, queued=false,
+		    queued_at=NULL,
+		    paused_at=now(),
+		    -- Pausing a queued task: the queued interval never ran, so credit
+		    -- it onto the deadline like the pause credit does (#1).
+		    deadline_at=CASE
+		        WHEN queued_at IS NOT NULL AND deadline_at IS NOT NULL THEN deadline_at + (now() - queued_at)
+		        ELSE deadline_at
+		    END
 		WHERE id=$1 AND deleted_at IS NULL AND paused=false
 		  AND status NOT IN ('done','failed','timeout')
 		RETURNING COALESCE(queue_mode,'')`, n).Scan(&mode)
@@ -1796,6 +1837,9 @@ func (m *Manager) EnqueueTask(id, mode string) error {
 
 // DequeueTask removes the concurrency hold. clearMode=false is used when a user
 // pauses a queued task so a later resume still knows whether bootstrap is needed.
+// Leaving the queue credits the queued interval back onto deadline_at, exactly
+// like the pause credit: a task that waited for a concurrency slot must not
+// settle at a deadline that passed while it never ran.
 func (m *Manager) DequeueTask(id string, clearMode bool) error {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
@@ -1803,7 +1847,18 @@ func (m *Manager) DequeueTask(id string, clearMode bool) error {
 	if err != nil {
 		return err
 	}
-	if err := m.pg.Dequeue(n, clearMode); err != nil {
+	var deadlineAt sql.NullTime
+	err = m.pg.QueryRow(`UPDATE tasks
+	SET queued=false,
+	    queued_at=NULL,
+	    queue_mode=CASE WHEN $2 THEN '' ELSE queue_mode END,
+	    deadline_at=CASE
+	        WHEN queued_at IS NOT NULL AND deadline_at IS NOT NULL THEN deadline_at + (now() - queued_at)
+	        ELSE deadline_at
+	    END
+	WHERE id=$1
+	RETURNING deadline_at`, n, clearMode).Scan(&deadlineAt)
+	if err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1811,6 +1866,9 @@ func (m *Manager) DequeueTask(id string, clearMode bool) error {
 		t.updateLifecycle(func(state *taskLifecycleState) {
 			state.Queued = false
 			state.QueuedAt = 0
+			if deadlineAt.Valid {
+				state.DeadlineAt = deadlineAt.Time.Unix()
+			}
 			if clearMode {
 				state.QueueMode = ""
 			}

@@ -27,6 +27,7 @@ type Quality struct {
 	TrafficCount          int
 	RecordID              int64  // standalone findings-table id; 0 = no row
 	Report                string // reporter-written detailed report body (Markdown)
+	Remediation           string // reporter-written fix advice (Markdown); "" = not given
 	EvidenceVersion       int64  // version of the evidence bound to the row
 	ReportEvidenceVersion int64  // evidence version the stored report was written against
 
@@ -75,6 +76,7 @@ func qualityFromRows(nodeID int64, rows map[int64]db.FindingQuality) Quality {
 		TrafficCount:          q.TrafficCount,
 		RecordID:              q.ID,
 		Report:                q.Report,
+		Remediation:           q.Remediation,
 		EvidenceVersion:       q.EvidenceVersion,
 		ReportEvidenceVersion: q.ReportEvidenceVersion,
 	}
@@ -91,6 +93,7 @@ func qualityFromDBFinding(f *db.DBFinding) Quality {
 		TrafficCount:          f.TrafficCount,
 		RecordID:              f.ID,
 		Report:                f.Report,
+		Remediation:           f.Remediation,
 		EvidenceVersion:       f.EvidenceVersion,
 		ReportEvidenceVersion: f.ReportEvidenceVersion,
 	}

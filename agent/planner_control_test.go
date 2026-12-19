@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -140,7 +141,7 @@ func TestCompactPlannerPromptAndToolConsistency(t *testing.T) {
 		t.Fatalf("graph_overview description missing compact-mode pull guidance: %q", toolDesc)
 	}
 
-	fullSys := plannerSystemWithMode("prove access", "/data", "/work", false)
+	fullSys := plannerSystemWithMode(context.Background(), "prove access", "/data", "/work", false)
 	if strings.Contains(fullSys, "no need to call it again") {
 		t.Fatalf("default planner system prompt still says no need to call graph_overview: %q", fullSys)
 	}
@@ -152,7 +153,7 @@ func TestCompactPlannerPromptAndToolConsistency(t *testing.T) {
 		t.Fatalf("full mode situational header changed unexpectedly: %q", fullSit)
 	}
 
-	compactSys := plannerSystemWithMode("prove access", "/data", "/work", true)
+	compactSys := plannerSystemWithMode(context.Background(), "prove access", "/data", "/work", true)
 	if strings.Contains(compactSys, "no need to call it again") {
 		t.Fatalf("compact mode system prompt contradicts compact view: %q", compactSys)
 	}
@@ -190,11 +191,11 @@ func TestCompactPlannerPromptAndToolConsistency(t *testing.T) {
 		}
 		return "", false
 	})
-	customFull := plannerSystemWithMode("prove access", "/data", "/work", false)
+	customFull := plannerSystemWithMode(context.Background(), "prove access", "/data", "/work", false)
 	if !strings.HasPrefix(customFull, "CUSTOM PLANNER prove access") || strings.Contains(customFull, "## Compact Control-State View") {
 		t.Fatalf("custom full system prompt unexpected: %q", customFull)
 	}
-	customCompact := plannerSystemWithMode("prove access", "/data", "/work", true)
+	customCompact := plannerSystemWithMode(context.Background(), "prove access", "/data", "/work", true)
 	if !strings.HasPrefix(customCompact, "CUSTOM PLANNER prove access") || !strings.Contains(customCompact, "## Compact Control-State View") {
 		t.Fatalf("custom compact system prompt missing code-owned compact note: %q", customCompact)
 	}

@@ -63,6 +63,8 @@ export type CreateTaskForm = {
   targetGateMode: "auto" | "on" | "off";
   /** Turbo mode: approvals of this task are accepted automatically; off by default, and only sent when on. */
   turbo: boolean;
+  /** Per-task noise profile override (#7); "" = follow the global profile. */
+  noiseProfile: "" | "off" | "quiet" | "balanced" | "aggressive";
   /** Test accounts declared at creation (#3); an empty password = the agent registers that account and records it. */
   credentials: TaskCredentialInput[];
 };
@@ -121,6 +123,7 @@ export const initialCreateTaskForm: CreateTaskForm = {
   interceptRules: [],
   targetGateMode: "auto",
   turbo: true,
+  noiseProfile: "",
   credentials: [],
 };
 

@@ -238,6 +238,8 @@ func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string 
 	switch {
 	case errors.Is(err, errTaskChatBusy):
 		return "The main agent of task #" + t.ID + " is still answering the previous message. Send yours again when that answer arrives."
+	case errors.Is(err, errTaskChatSettling):
+		return "Task #" + t.ID + " is settling (its final round is running). Send your message again once it has settled."
 	case err != nil:
 		return "Task #" + t.ID + " cannot take messages now: " + err.Error() + "."
 	}

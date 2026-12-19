@@ -853,7 +853,7 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 			}()
 		}
 	}
-	client.Transport = egress.Current().Transport(key, base)
+	client.Transport = egress.For(ctx).Transport(key, base)
 	resp, err := client.Do(req)
 	if err != nil {
 		return actool.Errorf("request failed: " + err.Error()), nil

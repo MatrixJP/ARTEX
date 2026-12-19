@@ -78,14 +78,16 @@ func TestEmptyEgressScopeWarning(t *testing.T) {
 		t.Fatalf("operator-approved scope must not warn, got %q", w)
 	}
 
-	// Case 3: a scopeless task. The allowlist is empty by design; no rows, no
-	// warning.
+	// Case 3: a scopeless task. The allowlist is empty; warn so the operator
+	// knows to add hosts under Overview → Test scope (deny-by-default).
 	bare, err := pg.CreateTaskWithOptions("empty-egress-bare-"+suffix, "goal", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatalf("CreateTaskWithOptions(bare): %v", err)
 	}
 	t.Cleanup(func() { _ = pg.DeleteTask(bare.ID) })
-	if w := warn(t, bare.ID); w != "" {
-		t.Fatalf("scopeless task must not warn, got %q", w)
+	if w := warn(t, bare.ID); w == "" {
+		t.Fatal("scopeless task must warn so the operator adds scope")
+	} else if !strings.Contains(w, "no scope") {
+		t.Fatalf("scopeless warning must mention missing scope, got %q", w)
 	}
 }

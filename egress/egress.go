@@ -127,6 +127,56 @@ func SetProfile(p Profile) *Governor {
 	return g
 }
 
+// ---------- per-task noise profiles (#7) ----------
+
+// taskGovernors maps a task id to the governor built for its own noise profile.
+// A task with no entry paces on the process governor (Current), so the default
+// is byte-for-byte the old behavior.
+var taskGovernors sync.Map // taskID string -> *Governor
+
+// RegisterTaskProfile builds and publishes the governor of one task's noise
+// profile. p off (or the empty profile) removes the task's entry, so the task
+// falls back to the process governor. Returns the governor the task's requests
+// now pace on (nil when the task is back on the process governor).
+func RegisterTaskProfile(taskID string, p Profile) *Governor {
+	if taskID == "" {
+		return nil
+	}
+	if p.Name == "" || p.Name == "off" || p.RPS <= 0 {
+		taskGovernors.Delete(taskID)
+		return nil
+	}
+	g := New(p)
+	taskGovernors.Store(taskID, g)
+	slog.Info("[egress] task noise profile active", "task_id", taskID, "profile", p.Name)
+	return g
+}
+
+// TaskGovernor returns the governor of a task's own noise profile, or nil when
+// the task has none (its requests then pace on Current).
+func TaskGovernor(taskID string) *Governor {
+	if taskID == "" {
+		return nil
+	}
+	if g, ok := taskGovernors.Load(taskID); ok {
+		return g.(*Governor)
+	}
+	return nil
+}
+
+// For resolves the governor of ctx: the task's own profile governor when the
+// ctx carries a task scope with a registered profile, else the process
+// governor. Every paced call site resolves through it, so a per-task profile
+// applies from the next request without rebuilding any client.
+func For(ctx context.Context) *Governor {
+	if s, ok := intercept.TargetScopeFromContext(ctx); ok && s.TaskID != "" {
+		if g := TaskGovernor(s.TaskID); g != nil {
+			return g
+		}
+	}
+	return Current()
+}
+
 // startReporter starts the one package-level ticker that logs, once a minute,
 // the noise counter of each host of the current governor. SetProfile never
 // starts another.
@@ -462,7 +512,7 @@ type dynamicTransport struct {
 }
 
 func (d dynamicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return Current().Transport(d.namespace, d.base).RoundTrip(req)
+	return For(req.Context()).Transport(d.namespace, d.base).RoundTrip(req)
 }
 
 const maxSharedBody = 2 << 20 // a larger response is neither coalesced nor cached

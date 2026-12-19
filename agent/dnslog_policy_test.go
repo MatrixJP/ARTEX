@@ -39,7 +39,7 @@ func TestDNSLogPolicyAllRolesAndCacheSplit(t *testing.T) {
 				t.Fatal("missing/duplicated DNSLog policy")
 			}
 			if role == "worker" {
-				static, tail := workerSystemParts("", "", "/data", "/work")
+				static, tail := workerSystemParts(context.Background(), "", "", "/data", "/work")
 				split, b := assembleWorkerSystem(static, tail, def, true)
 				if b != 1 || strings.Join(split, "\n\n") != joined {
 					t.Fatal("cache split dropped/reordered policy")

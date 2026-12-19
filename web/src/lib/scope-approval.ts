@@ -350,6 +350,28 @@ function scopeGrantCovers(grants: ScopeNetwork[], pending: TaskScopeRow): boolea
   return pendingNet !== null && grants.some((grant) => networkContains(grant, pendingNet));
 }
 
+// hasApprovedEgress reports whether the sandbox allowlist would be non-empty:
+// an approved, unexpanded own-task scope row that opens egress, or a frozen
+// CIDR grant. Used by the task-header banner when there are no pending rows
+// but egress is still closed (empty scope / coverage-only rows).
+export function hasApprovedEgress(
+  rows: TaskScopeRow[],
+  taskId: string,
+  egress: TaskEgressGrant[] = [],
+): boolean {
+  const ownTaskID = Number(taskId);
+  for (const row of rows) {
+    if (row.task_id !== ownTaskID || row.approved_by_operator !== true || row.expanded === true) continue;
+    if (!scopeApprovalTarget(row)) continue;
+    return true;
+  }
+  for (const entry of egress) {
+    if (entry.kind === "cidr" && enforceableGrant(entry.value) !== null) return true;
+    if (entry.kind === "domain" && (entry.value ?? "").trim() !== "") return true;
+  }
+  return false;
+}
+
 // Egress is granted only by an approved, unexpanded row of THIS task (db/task_scope_egress.go),
 // or by a CIDR frozen there from an approved company grant (egress, as db.TaskEgressGrants
 // reports it); an approved row inherited from a source task grants nothing, so it must not

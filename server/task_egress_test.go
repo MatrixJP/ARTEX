@@ -206,3 +206,35 @@ func TestTaskEgressUnknownTask(t *testing.T) {
 		t.Errorf("status=%d, want 404", rec.Code)
 	}
 }
+
+// TestTaskEgressCoverageInterval covers the audit coverage fields: the first
+// and last record timestamp and the total line count of the task's audit file,
+// read from the file itself.
+func TestTaskEgressCoverageInterval(t *testing.T) {
+	dir := t.TempDir()
+	lines := []string{
+		`{"task_id":"7","ts":"2026-12-06T01:00:00Z","host":"a.example","port":443,"decision":"allow"}`,
+		`{"task_id":"7","ts":"2026-12-06T01:30:00Z","host":"b.example","port":443,"decision":"deny"}`,
+		`{"task_id":"7","ts":"2026-12-06T02:00:00Z","host":"c.example","port":80,"decision":"allow"}`,
+	}
+	writeEgressLog(t, dir, "7", lines)
+	resp := decodeTaskEgress(t, callTaskEgress(newEgressTestServer(dir), "7"))
+	if resp.AuditFirst != "2026-12-06T01:00:00Z" {
+		t.Errorf("audit_first=%q", resp.AuditFirst)
+	}
+	if resp.AuditLast != "2026-12-06T02:00:00Z" {
+		t.Errorf("audit_last=%q", resp.AuditLast)
+	}
+	if resp.AuditLines != 3 {
+		t.Errorf("audit_lines=%d, want 3", resp.AuditLines)
+	}
+}
+
+// A missing audit file leaves the coverage interval empty, not an error.
+func TestTaskEgressCoverageMissing(t *testing.T) {
+	dir := t.TempDir()
+	resp := decodeTaskEgress(t, callTaskEgress(newEgressTestServer(dir), "7"))
+	if resp.AuditFirst != "" || resp.AuditLast != "" || resp.AuditLines != 0 {
+		t.Errorf("coverage=%q %q %d, want empty for a missing file", resp.AuditFirst, resp.AuditLast, resp.AuditLines)
+	}
+}

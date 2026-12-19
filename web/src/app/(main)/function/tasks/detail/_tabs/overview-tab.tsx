@@ -68,7 +68,7 @@ import {
 // Cache hit rate = cache read / input (InputTokens already includes the cache_read subset, so the ratio is 0–100%).
 function cacheHitRate(cacheRead: number, input: number): string {
   if (input <= 0) return "—";
-  return Math.round((cacheRead / input) * 100) + "%";
+  return `${Math.round((cacheRead / input) * 100)}%`;
 }
 
 // Display value of one test-scope row: domain / CIDR / company.
@@ -115,7 +115,7 @@ function StatCard({
         </CardDescription>
         <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
       </CardHeader>
-      {sub && <CardContent className="text-xs text-muted-foreground">{sub}</CardContent>}
+      {sub && <CardContent className="text-muted-foreground text-xs">{sub}</CardContent>}
     </Card>
   );
 }
@@ -464,12 +464,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
-            <div className="text-xs font-medium text-muted-foreground">{t("Description")}</div>
-            <p className="text-sm whitespace-pre-wrap break-words">{task?.description?.trim() || "—"}</p>
+            <div className="font-medium text-muted-foreground text-xs">{t("Description")}</div>
+            <p className="whitespace-pre-wrap break-words text-sm">{task?.description?.trim() || "—"}</p>
           </div>
           <div className="flex flex-col gap-1.5">
-            <div className="text-xs font-medium text-muted-foreground">{t("Goal")}</div>
-            <p className="text-sm whitespace-pre-wrap break-words">{task?.goal?.trim() || "—"}</p>
+            <div className="font-medium text-muted-foreground text-xs">{t("Goal")}</div>
+            <p className="whitespace-pre-wrap break-words text-sm">{task?.goal?.trim() || "—"}</p>
           </div>
         </CardContent>
       </Card>
@@ -479,7 +479,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <ListChecksIcon className="size-4 text-primary" /> {t("Goal management")}
-            <span className="text-muted-foreground text-xs font-normal">
+            <span className="font-normal text-muted-foreground text-xs">
               {t("(final verifiable goals, {count} in total; adds/edits notify the planner and revive the task)", {
                 count: goals.length,
               })}
@@ -512,7 +512,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button size="sm" variant="outline" disabled={goalBusy || !goalText.trim()} onClick={() => void addGoal()}>
               <PlusIcon className="size-3.5" /> {t("Add")}
             </Button>
-            {goalErr && <span className="text-xs text-red-500">{goalErr}</span>}
+            {goalErr && <span className="text-red-500 text-xs">{goalErr}</span>}
           </div>
           {/* Goal list */}
           {goals.length > 0 ? (
@@ -550,7 +550,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     >
                       {t("Cancel")}
                     </Button>
-                    {goalWaiveErr && <span className="text-xs text-red-500">{goalWaiveErr}</span>}
+                    {goalWaiveErr && <span className="text-red-500 text-xs">{goalWaiveErr}</span>}
                   </div>
                 ) : editingGoalId === g.id ? (
                   <div key={g.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
@@ -600,13 +600,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <StatusBadge domain="goal" value={g.state} />
                     <span className="min-w-0 flex-1 break-words">{g.text}</span>
                     {g.vulnclass && (
-                      <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
                         {g.vulnclass}
                       </span>
                     )}
                     {g.state === "abandoned" && (g.waiver_reason || g.waived_by || g.waived_at) && (
                       <span
-                        className="text-muted-foreground max-w-64 shrink-0 truncate text-xs"
+                        className="max-w-64 shrink-0 truncate text-muted-foreground text-xs"
                         title={[g.waiver_reason, g.waived_by, g.waived_at].filter(Boolean).join(" · ")}
                       >
                         {g.waiver_reason ? `${t("Abandoned")}: ${g.waiver_reason}` : t("Abandoned")}
@@ -670,7 +670,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldAlertIcon className="size-4 text-amber-500" /> {t("Operation constraints")}
-            <span className="text-muted-foreground text-xs font-normal">
+            <span className="font-normal text-muted-foreground text-xs">
               {t(
                 "(bounds planner/worker exploration, {count} in total; changes take effect at the next planning round)",
                 { count: constraints.length },
@@ -709,7 +709,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("Add")}
             </Button>
-            {conErr && <span className="text-xs text-red-500">{conErr}</span>}
+            {conErr && <span className="text-red-500 text-xs">{conErr}</span>}
           </div>
           {/* Constraint list */}
           {constraints.length > 0 ? (
@@ -815,7 +815,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline gap-3">
-              <span className="text-2xl font-semibold tabular-nums">
+              <span className="font-semibold text-2xl tabular-nums">
                 {frontierPct != null ? `${frontierPct}%` : "—"}
               </span>
               <span className="text-muted-foreground text-sm tabular-nums">
@@ -830,7 +830,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             </div>
             {frontierPct != null && <Progress value={frontierPct} />}
             {frontier.capped && (
-              <p className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+              <p className="flex items-center gap-1.5 text-amber-600 text-xs dark:text-amber-400">
                 <AlertTriangleIcon className="size-3.5 shrink-0" />
                 {t("Frontier cell cap reached; additional surfaces may not be tracked.")}
               </p>
@@ -838,16 +838,16 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {Object.keys(frontier.counts_by_state ?? {}).length > 0 && (
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {Object.entries(frontier.counts_by_state).map(([st, count]) => (
-                  <span key={st} className="bg-muted rounded px-1.5 py-0.5">
+                  <span key={st} className="rounded bg-muted px-1.5 py-0.5">
                     <span className="text-muted-foreground">{st}</span>{" "}
-                    <span className="tabular-nums font-medium">{count}</span>
+                    <span className="font-medium tabular-nums">{count}</span>
                   </span>
                 ))}
               </div>
             )}
             {frontier.top_uncovered.length > 0 ? (
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium">{t("Top uncovered blind spots")}</span>
+                <span className="font-medium text-xs">{t("Top uncovered blind spots")}</span>
                 <div className="flex flex-col gap-1.5">
                   {frontier.top_uncovered.map((cell) => {
                     const key = frontierCellKey(cell);
@@ -860,12 +860,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                           </Badge>
                           <code className="min-w-0 flex-1 truncate font-mono">{cell.surface}</code>
                           {cell.vector && (
-                            <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono">
+                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground">
                               vector={cell.vector}
                             </span>
                           )}
                           {cell.actor && (
-                            <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono">
+                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground">
                               actor={cell.actor}
                             </span>
                           )}
@@ -924,7 +924,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                                 {t("Cancel")}
                               </Button>
                             </div>
-                            {waiveErr && <p className="text-xs text-red-500">{waiveErr}</p>}
+                            {waiveErr && <p className="text-red-500 text-xs">{waiveErr}</p>}
                           </div>
                         )}
                       </div>
@@ -938,20 +938,20 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardContent>
         </Card>
       )}
-      {coverage && coverage.enabled && (coverage.scope_rows > 0 || (coverage.gaps?.length ?? 0) > 0) && (
+      {coverage?.enabled && (coverage.scope_rows > 0 || (coverage.gaps?.length ?? 0) > 0) && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <TargetIcon className="size-4 text-emerald-500" /> {t("Asset test coverage")}
-              <span className="text-muted-foreground text-xs font-normal">
+              <span className="font-normal text-muted-foreground text-xs">
                 {t("(rough estimate, for reference only)")}
               </span>
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <div className="flex items-baseline gap-3">
-              <span className="text-2xl font-semibold tabular-nums">
-                {coverage.pct != null ? Math.round(coverage.pct * 100) + "%" : "—"}
+              <span className="font-semibold text-2xl tabular-nums">
+                {coverage.pct != null ? `${Math.round(coverage.pct * 100)}%` : "—"}
               </span>
               <span className="text-muted-foreground text-sm">
                 {t("Tested {tested} / in scope {total}", { tested: coverage.tested, total: coverage.denominator })}
@@ -961,12 +961,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {coverage.by_type.length > 0 && (
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {coverage.by_type.map((b) => (
-                  <span key={b.type} className="bg-muted rounded px-1.5 py-0.5">
+                  <span key={b.type} className="rounded bg-muted px-1.5 py-0.5">
                     <span className="text-muted-foreground">
                       {(taskAssetTypeLabel as (x: NewAssetType) => string | undefined)(b.type as NewAssetType) ||
                         b.type}
                     </span>{" "}
-                    <span className="tabular-nums font-medium">
+                    <span className="font-medium tabular-nums">
                       {b.tested}/{b.total}
                     </span>
                   </span>
@@ -979,10 +979,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {coverage.gaps && (
               <div className="text-xs">
                 <span className="font-medium">{t("Coverage gaps: {count}", { count: coverage.gaps.length })}</span>
-                <ul className="text-muted-foreground mt-1 list-disc pl-4">
+                <ul className="mt-1 list-disc pl-4 text-muted-foreground">
                   {coverage.gaps.map((g, i) => (
                     <li key={i}>
-                      {t(g.kind)} {g.surface ? g.surface + " " : ""}
+                      {t(g.kind)} {g.surface ? `${g.surface} ` : ""}
                       {g.risk_area}
                       {g.vector ? ` [vector=${g.vector}]` : ""}
                     </li>
@@ -998,7 +998,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <CoinsIcon className="size-4 text-amber-500" /> {t("LLM token usage")}
-            <span className="text-muted-foreground text-xs font-normal">
+            <span className="font-normal text-muted-foreground text-xs">
               {tokenTotals.calls > 0
                 ? t("(per model, {count} calls in total)", { count: tokenTotals.calls })
                 : t("(per model)")}
@@ -1033,7 +1033,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-muted-foreground border-b text-left text-xs">
+                    <tr className="border-b text-left text-muted-foreground text-xs">
                       <th className="py-1.5 pr-3 font-medium">{t("Model")}</th>
                       <th className="py-1.5 pr-3 text-right font-medium">{t("Calls")}</th>
                       <th className="py-1.5 pr-3 text-right font-medium">{t("Input")}</th>
@@ -1052,7 +1052,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                         <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.input_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.output_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.cache_read_tokens)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-emerald-500">
+                        <td className="py-1.5 text-right text-emerald-500 tabular-nums">
                           {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
                         </td>
                       </tr>
@@ -1073,7 +1073,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheckIcon className="size-4 text-emerald-500" /> {t("Test scope")}
-            <span className="text-muted-foreground text-xs font-normal">
+            <span className="font-normal text-muted-foreground text-xs">
               {t("(coverage scope; only approved entries grant worker egress, {count} in total)", {
                 count: scope.length,
               })}
@@ -1126,18 +1126,18 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("Add")}
             </Button>
-            {scopeErr && <span className="text-xs text-red-500">{scopeErr}</span>}
+            {scopeErr && <span className="text-red-500 text-xs">{scopeErr}</span>}
           </div>
           {/* Scope list */}
           {scope.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               {scope.map((row) => (
                 <div key={row.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
-                  <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
                     {SCOPE_KIND_LABELS[row.kind]}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
-                  <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+                  <span className="shrink-0 text-muted-foreground text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
                   {row.task_id.toString() === taskId ? (
                     <Button
                       size="sm"
@@ -1148,7 +1148,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       <Trash2Icon className="size-3.5 text-red-500" />
                     </Button>
                   ) : (
-                    <span className="text-muted-foreground shrink-0 text-xs">{t("Inherited")}</span>
+                    <span className="shrink-0 text-muted-foreground text-xs">{t("Inherited")}</span>
                   )}
                 </div>
               ))}
@@ -1173,7 +1173,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div>
-            <div className="text-xs text-muted-foreground">{t("Engine state")}</div>
+            <div className="text-muted-foreground text-xs">{t("Engine state")}</div>
             <StatusBadge
               domain="engine"
               value={stats?.engine_mode ?? task?.engine_mode ?? "idle"}
@@ -1182,25 +1182,25 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             />
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{t("Running workers")}</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{running.length}</div>
+            <div className="text-muted-foreground text-xs">{t("Running workers")}</div>
+            <div className="mt-1 font-semibold text-lg tabular-nums">{running.length}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{t("Last activity")}</div>
+            <div className="text-muted-foreground text-xs">{t("Last activity")}</div>
             <div className="mt-1 inline-flex items-center gap-1 text-sm">
               <ClockIcon className="size-3.5" />
               {task?.last_activity ? new Date(task.last_activity).toLocaleTimeString(intlLocale) : "—"}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">
+            <div className="text-muted-foreground text-xs">
               {t("Goals {met}/{total}", { met: task?.goals_met ?? 0, total: task?.goals_total ?? 0 })}
             </div>
             <Progress value={goalsPct} className="mt-2" />
           </div>
           {task?.completed_unix && task.completed_unix > 0 ? (
             <div>
-              <div className="text-xs text-muted-foreground">{t("Completed at")}</div>
+              <div className="text-muted-foreground text-xs">{t("Completed at")}</div>
               <div className="mt-1 inline-flex items-center gap-1 text-sm">
                 <ClockIcon className="size-3.5" />
                 {new Date(task.completed_unix * 1000).toLocaleString(intlLocale)}
@@ -1225,7 +1225,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 <span className="min-w-0 flex-1 truncate">{i.payload}</span>
               </div>
             ))}
-            {running.length === 0 && <p className="text-sm text-muted-foreground">{t("No running intents")}</p>}
+            {running.length === 0 && <p className="text-muted-foreground text-sm">{t("No running intents")}</p>}
           </CardContent>
         </Card>
 
@@ -1237,20 +1237,20 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 text-sm">
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{taskFindings.length}</div>
-              <div className="text-xs text-muted-foreground">{t("Confirmed vulnerabilities")}</div>
+              <div className="font-semibold text-2xl text-red-600 tabular-nums">{taskFindings.length}</div>
+              <div className="text-muted-foreground text-xs">{t("Confirmed vulnerabilities")}</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-blue-600">{running.length}</div>
-              <div className="text-xs text-muted-foreground">{t("Running")}</div>
+              <div className="font-semibold text-2xl text-blue-600 tabular-nums">{running.length}</div>
+              <div className="text-muted-foreground text-xs">{t("Running")}</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums">{open.length}</div>
-              <div className="text-xs text-muted-foreground">{t("frontier open")}</div>
+              <div className="font-semibold text-2xl tabular-nums">{open.length}</div>
+              <div className="text-muted-foreground text-xs">{t("frontier open")}</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{blocked.length}</div>
-              <div className="text-xs text-muted-foreground">{t("Blocked intents")}</div>
+              <div className="font-semibold text-2xl text-red-600 tabular-nums">{blocked.length}</div>
+              <div className="text-muted-foreground text-xs">{t("Blocked intents")}</div>
             </div>
           </CardContent>
         </Card>
@@ -1268,7 +1268,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 <span className="min-w-0 flex-1 truncate">{f.summary}</span>
               </div>
             ))}
-            {taskFindings.length === 0 && <p className="text-sm text-muted-foreground">{t("No findings yet")}</p>}
+            {taskFindings.length === 0 && <p className="text-muted-foreground text-sm">{t("No findings yet")}</p>}
           </CardContent>
         </Card>
       </div>
@@ -1280,7 +1280,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle className="flex items-center gap-2 text-sm">
               <AlertTriangleIcon className="size-4 text-red-500" /> {t("Blocked/errored intents")}
-              <span className="text-xs font-normal text-muted-foreground">
+              <span className="font-normal text-muted-foreground text-xs">
                 {t("({count} in total, re-runnable)", { count: blocked.length })}
               </span>
             </CardTitle>
@@ -1307,7 +1307,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               </div>
             ))}
             {blocked.length > 20 && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-muted-foreground text-xs">
                 {t('Only the first 20 are shown; click "Re-run all" to handle the remaining {count}.', {
                   count: blocked.length - 20,
                 })}
@@ -1316,6 +1316,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardContent>
         </Card>
       )}
+
+      {/* Closeout — the end-of-task tally and what it still owes. Rendered whenever
+          the task has findings: the owed list is actionable at any point, not only
+          after the task settles. */}
+      <TaskCloseoutCard taskId={taskId} />
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
@@ -1329,6 +1334,92 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         />
       </div>
     </div>
+  );
+}
+
+// TaskCloseoutCard shows the end-of-task finding tally and the findings it still
+// owes work on. The numbers come from GET /tasks/{id}/closeout, not from the
+// settle activity: remediation is often written after the task ends, so a one-shot
+// log line would go stale behind the truth.
+//
+// Nothing is fetched while the task still has no findings — an empty card above an
+// empty findings list is noise, and the endpoint would answer with zeros anyway.
+function TaskCloseoutCard({ taskId }: { taskId: string }) {
+  const { data, error, isLoading } = useQuery({
+    queryKey: queryKeys.taskCloseout(taskId),
+    queryFn: () => api.taskCloseout(taskId),
+    enabled: taskId !== "",
+    // Remediation is usually written after the task settles, so the owed list has
+    // to move on its own; 15s is slow enough to be free next to the 3s overview poll.
+    refetchInterval: 15000,
+  });
+  if (isLoading && !data) return null;
+  if (error && !data) return null;
+  if (!data || data.total === 0) return null;
+
+  const owed = data.owed ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <ListChecksIcon className="size-4 text-emerald-500" /> {t("Closeout")}
+        </CardTitle>
+        <CardDescription>{data.summary}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+          <div>
+            <div className="font-semibold text-2xl text-emerald-600 tabular-nums">{data.verified}</div>
+            <div className="text-muted-foreground text-xs">{t("Verified")}</div>
+          </div>
+          <div>
+            <div className="font-semibold text-2xl text-amber-600 tabular-nums">{data.unverified}</div>
+            <div className="text-muted-foreground text-xs">{t("Unverified")}</div>
+          </div>
+          <div>
+            <div className="font-semibold text-2xl tabular-nums">{data.blocked}</div>
+            <div className="text-muted-foreground text-xs">{t("Blocked")}</div>
+          </div>
+          <div>
+            <div className="font-semibold text-2xl tabular-nums">{data.total}</div>
+            <div className="text-muted-foreground text-xs">{t("Total findings")}</div>
+          </div>
+        </div>
+
+        {owed.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="font-medium text-muted-foreground text-xs">
+              {t("Still owed ({count})", { count: owed.length })}
+            </div>
+            {owed.slice(0, 10).map((f) => (
+              <a
+                key={f.id}
+                href={`/function/findings/detail?id=${encodeURIComponent(f.id)}&from_task=${encodeURIComponent(taskId)}`}
+                className="flex items-center gap-2 text-sm hover:underline"
+              >
+                <StatusBadge domain="severity" value={f.severity} dot />
+                <span className="min-w-0 flex-1 truncate">{f.summary}</span>
+                {f.no_remediation && (
+                  <Badge variant="outline" className="shrink-0 text-xs">
+                    {t("No fix advice")}
+                  </Badge>
+                )}
+                {f.unbound && (
+                  <Badge variant="outline" className="shrink-0 text-xs">
+                    {t("No evidence bound")}
+                  </Badge>
+                )}
+              </a>
+            ))}
+            {owed.length > 10 && (
+              <p className="text-muted-foreground text-xs">
+                {t("Only the first 10 are shown; {count} more still owe work.", { count: owed.length - 10 })}
+              </p>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -1398,8 +1489,8 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {err ? <p className="text-xs text-red-500">{err}</p> : null}
-        {view?.scope_error ? <p className="text-xs text-amber-600 dark:text-amber-400">{view.scope_error}</p> : null}
+        {err ? <p className="text-red-500 text-xs">{err}</p> : null}
+        {view?.scope_error ? <p className="text-amber-600 text-xs dark:text-amber-400">{view.scope_error}</p> : null}
 
         <div className="flex flex-col gap-1.5">
           <div className="text-muted-foreground text-xs">{t("Enforced allowlist")}</div>
@@ -1412,7 +1503,7 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
               ))}
             </div>
           ) : (
-            <p className="text-xs text-amber-600 dark:text-amber-400">
+            <p className="text-amber-600 text-xs dark:text-amber-400">
               {t("The allowlist is empty: the proxy denies every connection until an operator approves task scope.")}
             </p>
           )}
@@ -1433,6 +1524,15 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
           ) : (
             <span>{t("The per-task audit file is not being written yet.")}</span>
           )}
+          {view?.audit_written && view.audit_first ? (
+            <span className="block">
+              {t("Audit covers {first} → {last} ({lines} records).", {
+                first: formatShortDateTime(view.audit_first),
+                last: formatShortDateTime(view.audit_last),
+                lines: view.audit_lines,
+              })}
+            </span>
+          ) : null}
         </div>
 
         {recent.length > 0 ? (
@@ -1446,8 +1546,8 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
                   {entry.host}:{entry.port}
                 </span>
                 <Badge variant={egressDecisionVariant(entry.decision)}>{entry.decision}</Badge>
-                <span className="text-muted-foreground truncate font-mono">{entry.resolved_ip}</span>
-                <span className="text-muted-foreground shrink-0">{formatShortDateTime(entry.ts)}</span>
+                <span className="truncate font-mono text-muted-foreground">{entry.resolved_ip}</span>
+                <span className="shrink-0 text-muted-foreground">{formatShortDateTime(entry.ts)}</span>
               </div>
             ))}
           </div>
@@ -1492,7 +1592,7 @@ function jepaServiceVariant(service: string) {
 // jepaRate is hit / (hit + other) as a whole percentage, or a dash when nothing was counted.
 function jepaRate(hit: number, other: number): string {
   if (hit + other <= 0) return "-";
-  return Math.round((hit / (hit + other)) * 100) + "%";
+  return `${Math.round((hit / (hit + other)) * 100)}%`;
 }
 
 // TaskJepaCard shows the optional world model for this task: the service state, what it read and
@@ -1555,7 +1655,7 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {jepa.error ? <p className="text-xs text-red-500">{jepa.error.message}</p> : null}
+        {jepa.error ? <p className="text-red-500 text-xs">{jepa.error.message}</p> : null}
 
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1567,7 +1667,7 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
             <p className="text-muted-foreground text-xs">{t("An untrained model is never acted on.")}</p>
           ) : null}
           {status.last_error && status.service !== "closed" ? (
-            <p className="text-xs text-amber-600 dark:text-amber-400">
+            <p className="text-amber-600 text-xs dark:text-amber-400">
               {t("Last service error: {error}", { error: status.last_error })}
             </p>
           ) : null}
@@ -1576,13 +1676,13 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {cells.map(([label, value]) => (
             <div key={label}>
-              <div className="text-xs text-muted-foreground">{label}</div>
-              <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+              <div className="text-muted-foreground text-xs">{label}</div>
+              <div className="mt-1 font-semibold text-lg tabular-nums">{value}</div>
             </div>
           ))}
         </div>
         {dropping ? (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
+          <p className="text-amber-600 text-xs dark:text-amber-400">
             {t("Recording is dropping under load: {transitions} transitions and {exchanges} exchanges dropped.", {
               transitions: status.transitions_dropped,
               exchanges: status.exchanges_dropped,
@@ -1596,8 +1696,8 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {calibrationCells.map(([label, value]) => (
                 <div key={label}>
-                  <div className="text-xs text-muted-foreground">{label}</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums">{value}</div>
+                  <div className="text-muted-foreground text-xs">{label}</div>
+                  <div className="mt-1 font-semibold text-sm tabular-nums">{value}</div>
                 </div>
               ))}
             </div>
@@ -1609,11 +1709,11 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
             <div className="text-muted-foreground text-xs">{t("Latest surprises")}</div>
             {shown.map((s) => (
               <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1 text-xs">
-                <span className="text-muted-foreground shrink-0">{formatShortDateTime(s.created_at)}</span>
+                <span className="shrink-0 text-muted-foreground">{formatShortDateTime(s.created_at)}</span>
                 <Badge variant="secondary">{JEPA_SURPRISE_LABELS[s.code] ?? s.code}</Badge>
                 {s.asset_id != null ? <span>{t("Asset {id}", { id: s.asset_id })}</span> : null}
                 <span className="min-w-0 truncate font-mono">{s.actor}</span>
-                <span className="text-muted-foreground min-w-0 truncate font-mono">{s.exchange_id}</span>
+                <span className="min-w-0 truncate font-mono text-muted-foreground">{s.exchange_id}</span>
                 <span className="tabular-nums">{t("Score {score}", { score: s.surprise.toFixed(2) })}</span>
                 {s.node_id != null ? <Badge variant="outline">{t("Hint written")}</Badge> : null}
               </div>
@@ -1667,6 +1767,11 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   const [turbo, setTurbo] = React.useState<boolean | null | undefined>(undefined);
   const [turboBusy, setTurboBusy] = React.useState(false);
   const [turboErr, setTurboErr] = React.useState("");
+  // Per-task noise profile (#7): "" = follow the global profile. Read with the
+  // gate row, written on its own PATCH.
+  const [noiseProfile, setNoiseProfile] = React.useState<string | null | undefined>(undefined);
+  const [noiseBusy, setNoiseBusy] = React.useState(false);
+  const [noiseErr, setNoiseErr] = React.useState("");
   // Switching between two task details keeps this card mounted, so a response can arrive after the
   // operator moved to another task. Two things guard every state write: taskIdRef names the task the
   // card shows now (a write started for the previous task returns early), and the request counters drop
@@ -1676,6 +1781,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   const rulesRequestRef = React.useRef(0);
   const gateRequestRef = React.useRef(0);
   const turboRequestRef = React.useRef(0);
+  const noiseRequestRef = React.useRef(0);
 
   const load = React.useCallback(async () => {
     if (taskIdRef.current !== taskId) return;
@@ -1701,6 +1807,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
       // A backend that omits the field reads as unknown, never as "off".
       setTargetGate(typeof task.target_gate === "boolean" ? task.target_gate : undefined);
       if (turboRequestRef.current === turboRequest) setTurbo(typeof task.turbo === "boolean" ? task.turbo : null);
+      setNoiseProfile(typeof task.noise_profile === "string" ? task.noise_profile : null);
       setTaskFinished(task.status === "done" || task.status === "failed" || task.status === "timeout");
     } catch (e) {
       if (taskIdRef.current !== taskId || gateRequestRef.current !== request) return;
@@ -1720,6 +1827,9 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
     setTurbo(undefined);
     setTurboErr("");
     setTurboBusy(false);
+    setNoiseProfile(undefined);
+    setNoiseErr("");
+    setNoiseBusy(false);
     void load();
     void loadGate();
   }, [load, loadGate]);
@@ -1757,6 +1867,24 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
       setTurboErr((e as Error).message);
     } finally {
       if (taskIdRef.current === taskId && turboRequestRef.current === request) setTurboBusy(false);
+    }
+  }
+
+  // changeNoiseProfile sets the task's per-task noise profile (#7). The API
+  // answers the patched task, so the select shows the value the backend stored.
+  async function changeNoiseProfile(next: string) {
+    const request = ++noiseRequestRef.current;
+    setNoiseBusy(true);
+    setNoiseErr("");
+    try {
+      const task = await api.setTaskNoiseProfile(taskId, next as "" | "off" | "quiet" | "balanced" | "aggressive");
+      if (taskIdRef.current !== taskId || noiseRequestRef.current !== request) return;
+      setNoiseProfile(typeof task.noise_profile === "string" ? task.noise_profile : "");
+    } catch (e) {
+      if (taskIdRef.current !== taskId || noiseRequestRef.current !== request) return;
+      setNoiseErr((e as Error).message);
+    } finally {
+      if (taskIdRef.current === taskId && noiseRequestRef.current === request) setNoiseBusy(false);
     }
   }
 
@@ -1834,7 +1962,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <ShieldCheckIcon className="size-4 text-sky-500" /> {t("Task-level asset intercept / allow")}
-          <span className="text-muted-foreground text-xs font-normal">
+          <span className="font-normal text-muted-foreground text-xs">
             {t("(this task only, never global; block rules evaluate before allow rules, {count} in total)", {
               count: rules.length,
             })}
@@ -1887,7 +2015,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
               <RefreshCwIcon className="size-3.5" /> {t("Retry")}
             </Button>
           )}
-          {gateErr && targetGate !== undefined && <span className="text-xs text-red-500">{gateErr}</span>}
+          {gateErr && targetGate !== undefined && <span className="text-red-500 text-xs">{gateErr}</span>}
           {taskFinished && (
             <span className="text-muted-foreground text-xs">
               {t("This task has finished, so no tool call reads this gate.")}
@@ -1924,6 +2052,36 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   : t("Off: approvals of this task wait for an operator.")}
           </span>
           {turboErr && <span className="text-red-500 text-xs">{turboErr}</span>}
+        </div>
+        {/* Per-task noise profile (#7): overrides the global profile for this
+            task's egress pacing and prompt guidance. Empty = follow global. */}
+        <div className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-sm">
+          <label htmlFor={`task-noise-${taskId}`} className="font-medium">
+            {t("Noise profile")}
+          </label>
+          <NativeSelect
+            id={`task-noise-${taskId}`}
+            size="sm"
+            value={noiseProfile ?? ""}
+            disabled={noiseBusy || noiseProfile === null || taskFinished}
+            onChange={(e) => void changeNoiseProfile(e.target.value)}
+          >
+            <NativeSelectOption value="">{t("Follow global")}</NativeSelectOption>
+            <NativeSelectOption value="off">{t("Off")}</NativeSelectOption>
+            <NativeSelectOption value="quiet">{t("Quiet")}</NativeSelectOption>
+            <NativeSelectOption value="balanced">{t("Balanced")}</NativeSelectOption>
+            <NativeSelectOption value="aggressive">{t("Aggressive")}</NativeSelectOption>
+          </NativeSelect>
+          <span className="text-muted-foreground text-xs">
+            {noiseProfile === undefined
+              ? t("Reading the noise profile...")
+              : noiseProfile === null
+                ? t("This server does not report the task noise profile.")
+                : noiseProfile === ""
+                  ? t("Following the global noise profile.")
+                  : t("This task paces at its own profile; the global profile applies to other tasks.")}
+          </span>
+          {noiseErr && <span className="text-red-500 text-xs">{noiseErr}</span>}
         </div>
         <p className="text-muted-foreground text-xs">
           {t(
@@ -1971,7 +2129,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
             <PlusIcon className="size-3.5" /> {t("Add")}
           </Button>
-          {err && <span className="text-xs text-red-500">{err}</span>}
+          {err && <span className="text-red-500 text-xs">{err}</span>}
         </div>
         {/* Rule list */}
         {rules.length > 0 ? (
@@ -2050,10 +2208,10 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   >
                     {r.action === "allow" ? t("Allow") : t("Block")}
                   </span>
-                  <span className="text-muted-foreground shrink-0 text-xs">{TASK_RULE_KIND_LABEL[r.kind]}</span>
-                  <code className="bg-muted min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-xs">{r.pattern}</code>
+                  <span className="shrink-0 text-muted-foreground text-xs">{TASK_RULE_KIND_LABEL[r.kind]}</span>
+                  <code className="min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-0.5 text-xs">{r.pattern}</code>
                   {r.note && (
-                    <span className="text-muted-foreground max-w-[120px] shrink-0 truncate text-xs">{r.note}</span>
+                    <span className="max-w-[120px] shrink-0 truncate text-muted-foreground text-xs">{r.note}</span>
                   )}
                   <Switch checked={r.enabled} onCheckedChange={() => void toggle(r)} />
                   <Button

@@ -465,7 +465,9 @@ func rowExists(tx *sql.Tx, table string, id int64) bool {
 var archiveDefaults = map[string]map[string]string{
 	"side_question_sessions": {"memory": `{}`},
 	"side_question_requests": {"context_info": `{}`},
-	"findings":               {"report_state": `"none"`},
+	// findings gained report_state and remediation after older archives were
+	// written; both are NOT NULL, so a restore of an older archive must fill them.
+	"findings": {"report_state": `"none"`, "remediation": `""`},
 }
 
 // fillArchiveDefaults restores the default of a column an older archive

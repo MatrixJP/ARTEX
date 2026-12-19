@@ -555,6 +555,28 @@ Engine inside WSL2 with the repository under `/mnt/c` hits the same `0777` bind-
 Docker Desktop — either use this overlay or move the repository onto WSL2's native Linux ext4
 filesystem.)
 
+`./install.sh` and `./update.sh` layer this overlay automatically on macOS and Docker Desktop. Manual
+`docker compose` commands still need the `-f` pair above.
+
+**Worker `/workspace` writability:** the Desktop overlay fixes panel isolation (`/app/data`,
+`/app/keys`, `/app/skills`) but the runner still mounts host `./data/tasks` as the worker's
+`/workspace`. Workers run as uid `10001`; on macOS virtiofs, `chown` often fails, so the worker
+cannot create intent subdirectories and Bash fails. On OrbStack, also layer
+`docker-compose.orbstack.yml` so task dirs use the named `data` volume inside the VM. Otherwise
+expect a runner warning and a `chmod 0777` fallback on the task directory.
+
+**SSH tunnels for containers:** a forward bound only to `127.0.0.1` is not reachable via
+`host.docker.internal`. Use `ssh -g -L 0.0.0.0:PORT:...` (or enable `GatewayPorts`) so containers
+can reach host-side tunnels for private LLM/ADB endpoints.
+
+**Worker run budget:** each intent run is capped by the worker agent's `run_seconds` (default
+1200, editable under Agents). `ARTEX_WORKER_RUN_SECONDS` overrides that cap when set and `> 0`.
+A timed-out run settles `exhausted`, not `paused`.
+
+**Paused intents:** operator handoff / operator pause wait for a human. Other paused
+intents reopen automatically after 30 minutes so a task does not sit forever on an
+abandoned pause.
+
 For remote MCP you can choose `http` (Streamable HTTP) or `sse` (legacy SSE) in system settings.
 Legacy SSE servers usually establish the event stream with `GET /sse` and receive JSON-RPC over
 `/message?sessionId=...`; configure the URL as `/sse` and send `Authorization: Bearer <token>`.

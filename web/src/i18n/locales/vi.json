@@ -2987,5 +2987,12 @@
   "Asset {id}": "Tài sản {id}",
   "Score {score}": "Điểm {score}",
   "Hint written": "Đã ghi gợi ý",
-  "In shadow mode nothing acts on these.": "Ở chế độ chỉ quan sát, không có gì hành động dựa trên các tín hiệu này."
+  "In shadow mode nothing acts on these.": "Ở chế độ chỉ quan sát, không có gì hành động dựa trên các tín hiệu này.",
+  "Sandbox egress closed": "Egress sandbox đã đóng",
+  "This task has no operator-approved egress yet, so every sandbox connection is denied. Add hosts under Overview → Test scope (operator-approved).": "Task này chưa có egress được operator phê duyệt, nên mọi kết nối sandbox đều bị từ chối. Thêm host trong Overview → Test scope (operator phê duyệt).",
+  "Closeout": "Tổng kết",
+  "Still owed ({count})": "Còn nợ {count} mục",
+  "No fix advice": "Chưa có gợi ý sửa",
+  "No evidence bound": "Chưa gắn bằng chứng",
+  "Only the first 10 are shown; {count} more still owe work.": "Chỉ hiện 10 mục đầu; còn {count} mục nợ."
 }

@@ -1,4 +1,9 @@
-import { pendingScopeApprovals, scopeAddTarget, scopeApprovalTarget } from "@/lib/scope-approval";
+import {
+  hasApprovedEgress,
+  pendingScopeApprovals,
+  scopeAddTarget,
+  scopeApprovalTarget,
+} from "@/lib/scope-approval";
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -680,4 +685,15 @@ test("an equivalent mapped IPv6 spelling is one cidr host", () => {
     kind: "cidr",
     value: "::ffff:192.0.2.1/128",
   });
+});
+
+test("hasApprovedEgress is false until an operator-approved grant exists", () => {
+  assert.equal(hasApprovedEgress([], "7"), false);
+  assert.equal(hasApprovedEgress([row({ kind: "subdomain", domain: "acme.test" })], "7"), false);
+  assert.equal(
+    hasApprovedEgress([row({ kind: "subdomain", domain: "acme.test", approved_by_operator: true })], "7"),
+    true,
+  );
+  assert.equal(hasApprovedEgress([], "7", [{ kind: "domain", value: "acme.test" }]), true);
+  assert.equal(hasApprovedEgress([], "7", [{ kind: "cidr", value: "203.0.113.0/24" }]), true);
 });

@@ -1180,6 +1180,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 						summary = fmt.Sprintf("%d goal(s) were settled by operator sign-off (waived) rather than met; the direct-injected intents have finished executing, and the task is over", waived)
 					}
 					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+					e.emitCloseout(t)
 				}
 			}
 			return // the goalless branch never enters planner.Plan
@@ -1257,6 +1258,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
 				log.Printf("[planner] task %s failed to persist completion: %v", t.ID, err)
 			}
+			e.emitCloseout(t)
 			// Task judged complete → cancel the running workers at once: whatever their
 			// in-flight intents produce no longer matters. The next worker-loop pass claims
 			// nothing new at the terminal gate; the cancelled ones take the "task completed" branch below and end up stopped (not blocked).
@@ -1308,8 +1310,10 @@ func staleHeartbeat(tick, lastRoundEnd time.Time) bool {
 
 // claimSweepLoop periodically returns this task's expired intent claims (no
 // heartbeat within db.IntentClaimTTL: the claiming worker crashed or its process
-// is gone) to the frontier, where the worker loops re-claim them. The startup
-// reset alone would miss a claim that was still live when this process started.
+// is gone) to the frontier, where the worker loops re-claim them. It also
+// reopens long-paused intents (not operator handoff/pause) so an abandoned
+// paused intent does not pin the task. The startup reset alone would miss a
+// claim that was still live when this process started.
 func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 	ticker := time.NewTicker(db.IntentClaimHeartbeatInterval)
 	defer ticker.Stop()
@@ -1328,6 +1332,13 @@ func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 			log.Printf("[engine] task %s expired-claim sweep failed: %v", t.ID, err)
 		} else if n > 0 {
 			log.Printf("[engine] task %s returned %d expired intent claims to open", t.ID, n)
+		}
+		p, perr := t.Store.ReopenPausedIntents(db.PausedAutoReopenAfter)
+		e.decInflight(t.ID)
+		if perr != nil {
+			log.Printf("[engine] task %s paused-reopen sweep failed: %v", t.ID, perr)
+		} else if p > 0 {
+			log.Printf("[engine] task %s reopened %d paused intent(s) after %s", t.ID, p, db.PausedAutoReopenAfter)
 		}
 	}
 }
@@ -1656,7 +1667,23 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			log.Printf("[worker %s] task %s intent #%d failed to persist the paused state: %v", name, t.ID, intent.ID, controlErr)
 			return true
 		}
-		log.Printf("[worker %s] task %s intent #%d paused", name, t.ID, intent.ID)
+		why := settleAbortSummary(workCause, "paused")
+		pauseTag := "auto"
+		switch {
+		case errors.Is(workCause, agent.AbortOperatorHandoff):
+			pauseTag = "operator_handoff"
+		case errors.Is(workCause, agent.AbortWorkPausedByUser):
+			pauseTag = "work_paused_by_user"
+		}
+		log.Printf("[worker %s] task %s intent #%d paused (%s) [%s]", name, t.ID, intent.ID, why, pauseTag)
+		e.emitActivity(t, db.Activity{
+			NodeID:  &intent.ID,
+			Worker:  name,
+			Kind:    "system",
+			IsError: false,
+			Summary: fmt.Sprintf("intent #%d paused: %s [%s] (resume from Sessions, or send a chat message)", intent.ID, why, pauseTag),
+			Detail:  why,
+		})
 		e.touch(t.ID)
 		return true
 	}
@@ -1669,7 +1696,16 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			log.Printf("[worker %s] task %s intent #%d failed to persist the cancel barrier: %v", name, t.ID, intent.ID, controlErr)
 			return true
 		}
-		log.Printf("[worker %s] task %s intent #%d stopped, waiting for cancel cleanup", name, t.ID, intent.ID)
+		why := settleAbortSummary(workCause, "cancelled; parked for cleanup")
+		log.Printf("[worker %s] task %s intent #%d stopped, waiting for cancel cleanup (%s)", name, t.ID, intent.ID, why)
+		e.emitActivity(t, db.Activity{
+			NodeID:  &intent.ID,
+			Worker:  name,
+			Kind:    "system",
+			IsError: false,
+			Summary: fmt.Sprintf("intent #%d cancelled and parked: %s", intent.ID, why),
+			Detail:  why,
+		})
 		e.touch(t.ID)
 		return true
 	}
@@ -1677,7 +1713,16 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	// intent over. This run's result is void and the intent state is not ours to
 	// write (the fence would reject every write below).
 	if errors.Is(workCause, agent.AbortWorkClaimLost) {
-		log.Printf("[worker %s] task %s intent #%d claim lost to another worker, result discarded", name, t.ID, intent.ID)
+		why := settleAbortSummary(workCause, "claim lost to another worker")
+		log.Printf("[worker %s] task %s intent #%d claim lost to another worker, result discarded (%s)", name, t.ID, intent.ID, why)
+		e.emitActivity(t, db.Activity{
+			NodeID:  &intent.ID,
+			Worker:  name,
+			Kind:    "system",
+			IsError: true,
+			Summary: fmt.Sprintf("intent #%d claim lost: %s — this run's result was discarded", intent.ID, why),
+			Detail:  why,
+		})
 		return true
 	}
 	if errors.Is(err, agent.ErrSweepLoopDetected) || errors.Is(workCause, agent.ErrSweepLoopDetected) {
@@ -1812,7 +1857,16 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		if err := t.Store.SettleIntentClaim(intent.ID, token, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to persist the planner stop: %v", name, t.ID, intent.ID, err)
 		}
-		log.Printf("[worker %s] task %s intent #%d killed (stopped)", name, t.ID, intent.ID)
+		why := settleAbortSummary(workCause, "killed by planner")
+		log.Printf("[worker %s] task %s intent #%d killed (stopped): %s", name, t.ID, intent.ID, why)
+		e.emitActivity(t, db.Activity{
+			NodeID:  &intent.ID,
+			Worker:  name,
+			Kind:    "system",
+			IsError: false,
+			Summary: fmt.Sprintf("intent #%d stopped: %s", intent.ID, why),
+			Detail:  why,
+		})
 		e.touch(t.ID)
 		t.Notify()
 		return true
@@ -1907,6 +1961,28 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 		e.runIntent(ctx, t, "chat", worker, node, token, requestID, agentMessage)
 	}()
 	return nil
+}
+
+// settleAbortSummary turns the named abort cause (or a fallback) into a short
+// reason string for logs and activity rows when an intent pauses, stops, or
+// loses its claim.
+func settleAbortSummary(cause error, fallback string) string {
+	if cause == nil {
+		return fallback
+	}
+	var ac *agent.AbortCause
+	if errors.As(cause, &ac) && ac != nil {
+		if strings.TrimSpace(ac.Short) != "" {
+			return ac.Code + ": " + ac.Short
+		}
+		if strings.TrimSpace(ac.Code) != "" {
+			return ac.Code
+		}
+	}
+	if msg := strings.TrimSpace(cause.Error()); msg != "" {
+		return msg
+	}
+	return fallback
 }
 
 func taskExecutionPaused(cause error) bool {

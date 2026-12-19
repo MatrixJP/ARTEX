@@ -222,6 +222,16 @@ function FindingDetailInner() {
                   )}
                 </CardContent>
               </Card>
+              {finding.remediation?.trim() && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm">{t("Remediation")}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.remediation}</p>
+                  </CardContent>
+                </Card>
+              )}
               {finding.counterevidence?.trim() && (
                 <Card>
                   <CardHeader>

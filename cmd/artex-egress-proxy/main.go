@@ -24,6 +24,16 @@ func envInt(name string, def int) int {
 	return def
 }
 
+// envInt64 reads a positive int64 environment value, falling back to def.
+func envInt64(name string, def int64) int64 {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
 func main() {
 	taskID := strings.TrimSpace(os.Getenv("ARTEX_TASK_ID"))
 	domains := sandbox.ParseCSV(os.Getenv("ARTEX_SCOPE_DOMAINS"))
@@ -37,10 +47,34 @@ func main() {
 
 	logger := sandbox.NewEgressLogger(taskID, logPath, os.Stdout)
 	defer logger.Close()
+	// Strict audit durability: a line the task's egress.jsonl cannot take is
+	// reported and counted, and the proxy then refuses new work while the file
+	// is behind, instead of letting the task run on an uncovered window.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("ARTEX_EGRESS_AUDIT_STRICT")), "true") {
+		logger.SetStrict(true)
+		log.Printf("[egress-proxy] task=%s strict audit durability on", taskID)
+	}
 
 	policy, err := sandbox.NewEgressPolicy(taskID, domains, cidrs, logger)
 	if err != nil {
 		log.Fatalf("[egress-proxy] invalid scope policy: %v", err)
+	}
+	policy.AuditStrict = logger.Strict()
+	// The task's proxy credential: the proxy admits only a request that
+	// presents it (HTTP Proxy-Authorization, SOCKS5 username/password). Empty
+	// keeps the credential-less behaviour.
+	policy.ProxyToken = strings.TrimSpace(os.Getenv("ARTEX_PROXY_TOKEN"))
+	if policy.ProxyToken != "" {
+		log.Printf("[egress-proxy] task=%s proxy credential required", taskID)
+	}
+	// Whole-task network budget: total bytes and connection count the task's
+	// proxy may spend. Zero (unset) is unlimited, as before.
+	policy.Quota = sandbox.EgressQuota{
+		MaxBytes: envInt64("ARTEX_EGRESS_MAX_BYTES", 0),
+		MaxConns: envInt64("ARTEX_EGRESS_MAX_CONNS", 0),
+	}
+	if policy.Quota.MaxBytes > 0 || policy.Quota.MaxConns > 0 {
+		log.Printf("[egress-proxy] task=%s egress quota max_bytes=%d max_conns=%d", taskID, policy.Quota.MaxBytes, policy.Quota.MaxConns)
 	}
 	// Ranges no scope may open, set by both backends (loopback, link-local,
 	// metadata; cluster ranges, or the Docker networks and bridge gateways).
@@ -75,6 +109,12 @@ func main() {
 		log.Fatalf("[egress-proxy] invalid deny policy: %v", err)
 	}
 	proxy := sandbox.NewEgressProxy(policy)
+	// Upstream chain: an external exit (VPS) or a pool of hops. The policy
+	// still decides what may be reached; only the dial moves.
+	if hops := sandbox.ParseUpstreamHops(os.Getenv("ARTEX_EGRESS_UPSTREAMS")); len(hops) > 0 {
+		proxy.Upstream = &sandbox.UpstreamChain{Hops: hops}
+		log.Printf("[egress-proxy] task=%s upstream chain %v", taskID, hops)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

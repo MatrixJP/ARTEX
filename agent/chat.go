@@ -109,6 +109,18 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
 }
 
+// chatSystemFor resolves the chat system prompt for one conversation: the noise
+// block follows the task's own profile when the ctx carries a task scope with a
+// registered per-task governor (#7), else the process profile.
+func chatSystemFor(ctx context.Context, agentKey, dataDir, workDir string) string {
+	body := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()})
+	body += untrustedContentTail(body)
+	if isOrchestrationChatAgent(agentKey) {
+		return body
+	}
+	return body + chatWorkDirSpec(workDir) + noiseProfileBlockFor(ctx)
+}
+
 // chatBaseTools returns the built-in base tool set for a chat agent before
 // AugmentTools runs. Orchestration agents (auto) get no SDK DefaultTools so they
 // dispatch via platform/task tools instead of executing commands themselves.
@@ -225,7 +237,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
 	}
 
-	systemPrompt := chatSystem(agentKey, c.workDir, sessionWorkDir)
+	systemPrompt := chatSystemFor(ctx, agentKey, c.workDir, sessionWorkDir)
 	if !isOrchestrationChatAgent(agentKey) && noSandbox {
 		systemPrompt += chatNoSandboxNote
 	}

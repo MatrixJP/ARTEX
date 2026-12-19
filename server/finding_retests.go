@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -172,7 +173,7 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 				"verdict":          map[string]any{"type": "string", "enum": []string{"reproduced", "fixed", "inconclusive"}},
 				"summary":          strParam("summary of this retest conclusion"),
 				"evidence":         strParam("Markdown: actual steps, observations, comparisons, and basis for the conclusion of this run; if unconfirmable, list what was checked and the blocking reason"),
-				"negative_control": strParam("optional (recommended for reproduced/fixed): exact equivalent benign/control request or command and its observed output distinguishing the vulnerability from a generic error or static response (max 4000 chars)"),
+				"negative_control": strParam("required for reproduced/fixed, optional for inconclusive: the exact equivalent benign/control request or command and its observed output distinguishing the vulnerability from a generic error or static response (max 4000 chars)"),
 			}, "verdict", "summary", "evidence"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 				var a struct {
 					Verdict         string `json:"verdict"`
@@ -189,6 +190,16 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 				neg := strings.TrimSpace(a.NegativeControl)
 				if len([]rune(neg)) > 4000 {
 					return actool.Errorf("negative_control exceeds maximum length of 4000 characters"), nil
+				}
+				// A reproduced/fixed verdict is a claim about a difference: the
+				// vulnerability behaved one way and an equivalent benign request
+				// behaved another. Without the control the two verdicts are
+				// indistinguishable from "the target returned an error", so they
+				// are refused here rather than downgraded to inconclusive — the
+				// agent can still file inconclusive when it genuinely cannot run
+				// the control.
+				if (a.Verdict == "reproduced" || a.Verdict == "fixed") && neg == "" {
+					return actool.Errorf(fmt.Sprintf("negative_control is required for a %s verdict: pass the exact equivalent benign/control request or command and its observed output, or file inconclusive instead", a.Verdict)), nil
 				}
 				evidence := a.Evidence
 				if neg != "" {

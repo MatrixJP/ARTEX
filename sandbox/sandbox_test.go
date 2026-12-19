@@ -79,6 +79,7 @@ func (f *fakeBackend) Ping(context.Context) error {
 	return f.pingErr
 }
 func (f *fakeBackend) Recover(context.Context) (int, error) { return 0, nil }
+func (f *fakeBackend) Precheck(context.Context) error       { return nil }
 func (f *fakeBackend) WorkerCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

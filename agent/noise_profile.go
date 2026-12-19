@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/egress"
+	"github.com/Autumn-27/artex/intercept"
 )
 
 // noiseProfileHeader starts the code-owned noise block. The block is appended to
@@ -19,6 +21,19 @@ const noiseProfileHeader = "[Noise profile: "
 // profile is off. It is read at each prompt build, so a changed setting shows in
 // the next prompt. The text is code-owned and carries no target data.
 func noiseProfileBlock() string { return renderNoiseProfile(egress.CurrentProfile()) }
+
+// noiseProfileBlockFor resolves the noise profile of one run: the task's own
+// profile when its scope carries a registered per-task governor (#7), else the
+// process profile. Callers on a task-scoped context use it so a per-task
+// profile shows in the next prompt of that task only.
+func noiseProfileBlockFor(ctx context.Context) string {
+	if s, ok := intercept.TargetScopeFromContext(ctx); ok && s.TaskID != "" {
+		if g := egress.TaskGovernor(s.TaskID); g != nil {
+			return renderNoiseProfile(g.Profile())
+		}
+	}
+	return noiseProfileBlock()
+}
 
 // renderNoiseProfile renders the block for one profile. It is pure: tests cover
 // every profile without touching the environment.

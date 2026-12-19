@@ -397,6 +397,44 @@ func TestIntentClaimTakeoverRacesHeartbeatAtomically(t *testing.T) {
 // The lease columns reach existing installs through schema.sql, which runs on
 // every startup. This replays it on a table stripped back to its pre-upgrade
 // shape, inside a transaction that is always rolled back.
+func TestReopenPausedIntentsSkipsOperatorPauses(t *testing.T) {
+	d, a, _ := openClaimInstances(t)
+	id := addClaimIntent(t, a)
+	token := claimIntentToken(t, a, id, "work#1")
+	if err := a.SettleIntentClaim(id, token, "paused"); err != nil {
+		t.Fatal(err)
+	}
+	// Fresh pause: not yet due.
+	if n, err := a.ReopenPausedIntents(PausedAutoReopenAfter); err != nil || n != 0 {
+		t.Fatalf("fresh paused reopen: n=%d err=%v", n, err)
+	}
+	if _, err := d.Exec(`UPDATE exploration_nodes SET updated_at = now() - $2 * INTERVAL '1 second' WHERE id=$1`, id, (PausedAutoReopenAfter+time.Minute).Seconds()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.ReopenPausedIntents(PausedAutoReopenAfter); err != nil || n != 1 {
+		t.Fatalf("aged paused reopen: n=%d err=%v", n, err)
+	}
+	if row := readClaimRow(t, d, id); row.state != "open" {
+		t.Fatalf("after reopen state=%q", row.state)
+	}
+
+	// Operator handoff stays paused past the TTL.
+	id2 := addClaimIntent(t, a)
+	token2 := claimIntentToken(t, a, id2, "work#1")
+	if err := a.SettleIntentClaim(id2, token2, "paused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE exploration_nodes SET blocked_reason='operator_handoff', updated_at = now() - $2 * INTERVAL '1 second' WHERE id=$1`, id2, (PausedAutoReopenAfter+time.Minute).Seconds()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.ReopenPausedIntents(PausedAutoReopenAfter); err != nil || n != 0 {
+		t.Fatalf("operator_handoff must stay paused: n=%d err=%v", n, err)
+	}
+	if row := readClaimRow(t, d, id2); row.state != "paused" {
+		t.Fatalf("operator_handoff state=%q", row.state)
+	}
+}
+
 func TestIntentClaimColumnsMigrateIdempotently(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

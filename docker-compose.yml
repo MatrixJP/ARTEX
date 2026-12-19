@@ -132,6 +132,8 @@ services:
       context: .
       dockerfile: Dockerfile.runner
     image: artex-runner:local
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
     # (sandbox/docker.go), so it keeps CHOWN only, as the Helm runner does,
@@ -180,6 +182,7 @@ services:
       ARTEX_HOST_KEYS_ROOT: ${ARTEX_HOST_KEYS_ROOT:-}
       ARTEX_TASK_NET_PREFIX: ${ARTEX_TASK_NET_PREFIX:-artex-task-}
       ARTEX_EGRESS_NET: ${ARTEX_EGRESS_NET:-egress-net}
+      ARTEX_EGRESS_UPSTREAMS: ${ARTEX_EGRESS_UPSTREAMS:-}
       ARTEX_TASK_DNS: ${ARTEX_TASK_DNS:-}
       ARTEX_TASK_EXTRA_HOSTS: ${ARTEX_TASK_EXTRA_HOSTS:-}
       ARTEX_WORKER_KVM: ${ARTEX_WORKER_KVM:-}
